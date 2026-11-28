@@ -283,6 +283,7 @@ mod tests {
         let p = ProfilDeclaratif { nom: "rh-test", description: "", referentiels: &[], def };
         let m: Mandat = serde_yaml::from_str("id: m\nversion: 1\nprofil: rh-test\nagent: a\nintention: i\nperimetre: {racine: /tmp}\npolitique: {regles: r, revue: v}\n").unwrap();
         let evt = |outil: &str, entree: Value| EvenementOutil {
+            fil: None,
             session: "s".into(), agent: "a".into(), mode: "m".into(), cwd: "/".into(), outil: outil.into(), entree,
             phase: crate::action::Phase::Avant, chemin_reel: None, contenu_execute: None, nonce: None, appel: None, delegation: None,
         };
@@ -313,6 +314,7 @@ mod tests {
         let m: Mandat = serde_yaml::from_str("id: m\nversion: 1\nprofil: rh\nagent: a\nintention: i\nperimetre: {racine: /tmp}\npolitique: {regles: r, revue: v}\n").unwrap();
         let export = |dest: Value| {
             let e = EvenementOutil {
+                fil: None,
                 session: "s".into(), agent: "a".into(), mode: "m".into(), cwd: "/".into(), outil: "mcp__sirh__exporter".into(),
                 entree: json!({"destinataire": dest}), phase: crate::action::Phase::Avant, chemin_reel: None, contenu_execute: None,
                 nonce: None, appel: None, delegation: None,

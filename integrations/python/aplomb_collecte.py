@@ -18,12 +18,14 @@ Le verdict `review` est un refus ici : `/v1/decide` ne fait pas attendre la rép
 humaine (seules les passerelles d'Aplomb le font). Voir docs/FRAMEWORKS.md.
 """
 import asyncio
+import copy
 import functools
 import inspect
 import json
 import os
 import secrets
 import socket
+import unicodedata
 import urllib.error
 import urllib.request
 import uuid
@@ -110,6 +112,19 @@ class _SansRedirection(urllib.request.HTTPRedirectHandler):
         return None
 
 
+ETIQUETTE_MAX = 96  # comme le superviseur (crates/aplomb-core/src/action.rs)
+
+
+def _etiquette(nom: str, valeur: Any) -> str:
+    """Étiquette de lecture (fil, sous-agent) : texte de 96 caractères au plus, sans
+    caractère de contrôle, sinon `ErreurConfiguration` (le superviseur la refuserait)."""
+    if not isinstance(valeur, str) or not valeur:
+        raise ErreurConfiguration(f"{nom} : texte non vide attendu")
+    if len(valeur) > ETIQUETTE_MAX or any(unicodedata.category(c) == "Cc" for c in valeur):
+        raise ErreurConfiguration(f"{nom} : {ETIQUETTE_MAX} caractères au plus, sans caractère de contrôle")
+    return valeur
+
+
 def _json(valeur: Any) -> Any:
     """Valeur JSON fidèle ; ce qui ne se sérialise pas est rendu par str()."""
     return json.loads(json.dumps(valeur, default=str, ensure_ascii=False))
@@ -123,6 +138,8 @@ class Aplomb:
     `cle_serveur` : chemin du fichier de clé publique des réponses (`cles/reponses.pub`,
     64 caractères hex) ; les réponses non signées par elle sont refusées.
     `delai` : secondes au plus pour une décision (juge compris).
+    `fil` : fil de la session (conversation, tâche, branche d'un graphe), pour lire le
+    journal ; sans effet sur la décision. Voir aussi `dans_fil` et `sous_agent`.
     """
 
     def __init__(
@@ -135,8 +152,11 @@ class Aplomb:
         mode: str = "point-de-collecte-python",
         cwd: Optional[str] = None,
         url_llm: str = URL_LLM,
+        fil: Optional[str] = None,
     ):
         self.url = url.rstrip("/")
+        self.fil = _etiquette("fil", fil) if fil is not None else None
+        self._delegation: Optional[Dict[str, str]] = None
         self.session = session or f"py-{uuid.uuid4().hex[:16]}"
         self.agent = agent
         self.delai = delai
@@ -166,6 +186,28 @@ class Aplomb:
                     stacklevel=2,
                 )
 
+    # ------------------------------------------------------------------ qui agit, où
+
+    def sous_agent(self, type_agent: str, id: Optional[str] = None) -> "Aplomb":
+        """Client du même point de collecte pour un sous-agent lancé par celui-ci : même
+        session (bornes et gel communs), même fil. `type_agent` désigne le mandat enfant
+        s'il y en a un (`<agent>/<type>` dans le mandat), sinon le mandat de l'agent
+        s'applique ; un sous-agent ne peut donc qu'être jugé plus sévèrement. `id` :
+        instance (défaut : aléatoire). Le parent est l'instance courante, s'il y en a une."""
+        enfant = copy.copy(self)
+        d = {"type_agent": _etiquette("type de sous-agent", type_agent),
+             "id": _etiquette("identifiant de sous-agent", id if id is not None else uuid.uuid4().hex[:8])}
+        if self._delegation is not None:
+            d["parent"] = self._delegation["id"]
+        enfant._delegation = d
+        return enfant
+
+    def dans_fil(self, fil: str) -> "Aplomb":
+        """Client du même agent (ou sous-agent) dans un autre fil de la même session."""
+        autre = copy.copy(self)
+        autre.fil = _etiquette("fil", fil)
+        return autre
+
     # ------------------------------------------------------------------ transport
 
     def _corps(self, outil: str, entree: Any, phase: str, nonce: Optional[str], appel: Optional[str]) -> bytes:
@@ -182,6 +224,10 @@ class Aplomb:
             evt["nonce"] = nonce
         if appel:
             evt["appel"] = appel
+        if self.fil is not None:
+            evt["fil"] = self.fil
+        if self._delegation is not None:
+            evt["delegation"] = dict(self._delegation)
         return json.dumps(evt, ensure_ascii=False).encode("utf-8")
 
     def _poster(self, chemin: str, corps: bytes):

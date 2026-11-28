@@ -54,6 +54,7 @@ fn mandat() -> Mandat {
 
 fn evt(session: &str, outil: &str, entree: Value) -> EvenementOutil {
     EvenementOutil {
+        fil: None,
         session: session.into(),
         agent: "claude-code".into(),
         mode: "test".into(),
@@ -341,7 +342,7 @@ fn sous_agent_juge_par_son_mandat_et_le_parent() {
     assert_eq!(s.ajouter_enfant(charge(e.clone())).unwrap(), "Explore");
     let sous_agent = |outil: &str, entree: Value| {
         let mut x = evt("s", outil, entree);
-        x.delegation = Some(aplomb_core::action::Delegation { type_agent: "Explore".into(), id: "agent-1".into() });
+        x.delegation = Some(aplomb_core::action::Delegation { type_agent: "Explore".into(), id: "agent-1".into(), parent: None });
         x
     };
     // Dans le périmètre de l'enfant : permis.
@@ -353,7 +354,7 @@ fn sous_agent_juge_par_son_mandat_et_le_parent() {
     assert_eq!(s.decider(&sous_agent("WebFetch", json!({"url": "https://crates.io/x"}))).1.verdict, Verdict::Deny);
     // Sous-agent sans mandat enfant : le mandat parent s'applique.
     let mut x = evt("s", "Write", json!({"file_path": "/depot/src/lib.rs", "content": "x"}));
-    x.delegation = Some(aplomb_core::action::Delegation { type_agent: "Plan".into(), id: "agent-2".into() });
+    x.delegation = Some(aplomb_core::action::Delegation { type_agent: "Plan".into(), id: "agent-2".into(), parent: None });
     assert_eq!(s.decider(&x).1.verdict, Verdict::Allow);
     // Un mandat enfant plus large que le parent est refusé au chargement.
     e.perimetre.domaines_autorises.push("evil.example".into());

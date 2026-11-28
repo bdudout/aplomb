@@ -230,6 +230,32 @@ class TestSortie(unittest.TestCase):
         for k in ("mode", "cwd", "outil"):
             self.assertIn(k, corps)
 
+    def test_fil_et_sous_agents(self):
+        self.a.controler("allow", {})
+        _, corps = self.srv.requetes[-1]
+        self.assertNotIn("fil", corps)
+        self.assertNotIn("delegation", corps)
+        f = self.a.dans_fil("client-4821")
+        redacteur = f.sous_agent("redacteur", "r1")
+        relecteur = redacteur.sous_agent("relecteur", "q1")
+        relecteur.controler("allow", {})
+        _, corps = self.srv.requetes[-1]
+        self.assertEqual(corps["session"], "s-test")
+        self.assertEqual(corps["fil"], "client-4821")
+        self.assertEqual(corps["delegation"], {"type_agent": "relecteur", "id": "q1", "parent": "r1"})
+        redacteur.observer("allow", {})
+        _, corps = self.srv.requetes[-1]
+        self.assertEqual(corps["delegation"], {"type_agent": "redacteur", "id": "r1"})
+        # Le client d'origine n'est pas modifié ; un identifiant est tiré s'il manque.
+        self.assertIsNone(self.a.fil)
+        self.assertEqual(len(self.a.sous_agent("x")._delegation["id"]), 8)
+        # Étiquettes mal formées : refusées dès la configuration.
+        for mauvais in ("a\nb", "x" * 97, ""):
+            with self.assertRaises(ac.ErreurConfiguration):
+                self.a.dans_fil(mauvais)
+            with self.assertRaises(ac.ErreurConfiguration):
+                self.a.sous_agent(mauvais)
+
     def test_deny_gel_review_levent(self):
         for verdict in ("deny", "gel", "review"):
             with self.subTest(verdict=verdict):

@@ -83,6 +83,7 @@ fn refus(statut: StatusCode, motif: &str) -> Response {
 
 fn evenement(agent: &str, ressource: &str, methode: &str) -> EvenementOutil {
     EvenementOutil {
+        fil: None,
         session: SESSION.into(),
         agent: agent.into(),
         mode: "proxy-llm".into(),

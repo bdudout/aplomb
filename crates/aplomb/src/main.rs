@@ -261,6 +261,9 @@ enum Commande {
         /// Nombre maximal d'entrées par diagramme (les plus récentes sont gardées).
         #[arg(long, default_value_t = 200)]
         max: usize,
+        /// Avec --session : un seul fil de la session (conversation, tâche d'un framework).
+        #[arg(long, requires = "session")]
+        fil: Option<String>,
         /// Montre les ressources en clair à l'aide des clés de session (sinon : références).
         #[arg(long)]
         dechiffrer: bool,
@@ -662,9 +665,9 @@ fn main() -> ExitCode {
         }
         Commande::Verify { journal, ancre, cle_serveur } => verifier(&journal, ancre.as_deref(), &cle_serveur),
         Commande::Ancrer { vers, journal } => ancrer(&journal, &vers),
-        Commande::Mermaid { journal, session, sortie, max, dechiffrer, coffre } => {
+        Commande::Mermaid { journal, session, sortie, max, fil, dechiffrer, coffre } => {
             let coffre = if dechiffrer { Some(coffre) } else { None };
-            mermaid(&journal, session.as_deref(), &sortie, max, coffre.as_deref())
+            mermaid(&journal, session.as_deref(), fil.as_deref(), &sortie, max, coffre.as_deref())
         }
         Commande::Effacer { session, coffre } => effacer(&session, &coffre),
         Commande::Phrase { commande: CommandePhrase::Initialiser } => cle_maitresse::initialiser(),
@@ -875,11 +878,12 @@ fn effacer(session: &str, coffre: &std::path::Path) -> Result<(), String> {
 fn mermaid(
     journal: &std::path::Path,
     session: Option<&str>,
+    fil: Option<&str>,
     sortie: &std::path::Path,
     max: usize,
     coffre: Option<&std::path::Path>,
 ) -> Result<(), String> {
-    use aplomb_core::mermaid::{lire_session, ouvrir_contenus, sequence};
+    use aplomb_core::mermaid::{lire_session, ouvrir_contenus, sequence, sequence_du_fil};
     let coffre = match coffre {
         Some(d) => Some(
             aplomb_core::confidentiel::Coffre::ouvrir(d)
@@ -900,7 +904,12 @@ fn mermaid(
             return Err(format!("session {s} absente du journal"));
         }
         let entrees = lire(&chemin)?;
-        print!("{}", sequence(&entrees, max));
+        if let Some(f) = fil {
+            if !entrees.iter().any(|e| e.contenu.get("fil").and_then(serde_json::Value::as_str) == Some(f)) {
+                return Err(format!("fil {f} absent de la session {s}"));
+            }
+        }
+        print!("{}", sequence_du_fil(&entrees, max, fil));
         return Ok(());
     }
     std::fs::create_dir_all(sortie).map_err(|e| e.to_string())?;

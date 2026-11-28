@@ -674,7 +674,10 @@ pub(crate) async fn juger(etat: &Etat, evt: &EvenementOutil) -> Result<(aplomb_c
     // Chaîne de délégation (EF-B6) : sous-agent, et mandat enfant appliqué.
     if let Some(dl) = &evt.delegation {
         let enfant = interne.superviseur.mandat_enfant(evt).map(|m| format!("{} v{}", m.mandat.id, m.mandat.version));
-        contenu["delegation"] = json!({"type_agent": dl.type_agent, "id": dl.id, "mandat_enfant": enfant});
+        contenu["delegation"] = json!({"type_agent": dl.type_agent, "id": dl.id, "parent": dl.parent, "mandat_enfant": enfant});
+    }
+    if let Some(f) = &evt.fil {
+        contenu["fil"] = json!(f);
     }
     // Contrôle croisé (niveaux 2 et 3) : dans le conteneur, le modèle ne passe que par le
     // proxy LLM, donc toute action doit avoir été demandée par lui. Un écart est signalé au
@@ -699,7 +702,16 @@ pub(crate) async fn juger(etat: &Etat, evt: &EvenementOutil) -> Result<(aplomb_c
 }
 
 /// Journalise ce qui s'est passé après une action (minimisé comme les décisions).
-pub(crate) fn constater(etat: &Etat, evt: &EvenementOutil, contenu: Value) -> Result<(), String> {
+pub(crate) fn constater(etat: &Etat, evt: &EvenementOutil, mut contenu: Value) -> Result<(), String> {
+    // Qui agit et dans quel fil : repris de l'événement si le constat ne le dit pas.
+    if let Some(o) = contenu.as_object_mut() {
+        if let (Some(f), false) = (&evt.fil, o.contains_key("fil")) {
+            o.insert("fil".into(), json!(f));
+        }
+        if let (Some(dl), false) = (&evt.delegation, o.contains_key("delegation")) {
+            o.insert("delegation".into(), json!({"type_agent": dl.type_agent, "id": dl.id, "parent": dl.parent}));
+        }
+    }
     let t = maintenant();
     let mut interne = etat.interne.lock().expect("verrou");
     etat.ouvrir_session(&mut interne, evt, t).map_err(|e| e.to_string())?;
@@ -756,6 +768,7 @@ pub(crate) async fn demander_revue(
             "resume": resume, "motif": motif, "horodatage": maintenant(), "appel": evt.appel, "delai": delai,
             "systeme": systeme, "intention": intention, "priorite": priorite, "raisons": raisons, "avis": avis,
             "historique": historique, "provenance": provenance, "regle": d.politique.regle,
+            "fil": evt.fil, "sous_agent": evt.delegation.as_ref().map(|dl| json!({"type_agent": dl.type_agent, "id": dl.id, "parent": dl.parent})),
             "consequences": aplomb_core::approbation::consequences(delai)});
         interne.revues.insert(id, Revue { publique: publique.clone(), reponse: tx });
         etat.publier(&mut interne, json!({"type": "revue", "horodatage": maintenant(), "session": evt.session, "detail": publique}));
@@ -810,6 +823,9 @@ async fn decider(State(etat): State<Etat>, Json(evt): Json<EvenementOutil>) -> i
     if session_reservee(&evt.session) {
         return erreur(StatusCode::BAD_REQUEST, "nom de session réservé ou invalide (vide, « * », « _… », passerelle, modele, mcp)");
     }
+    if let Some(m) = aplomb_core::action::etiquettes_invalides(&evt) {
+        return erreur(StatusCode::BAD_REQUEST, m);
+    }
     let (d, seq) = match juger(&etat, &evt).await {
         Ok(r) => r,
         Err(e) => return erreur(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -823,7 +839,7 @@ async fn decider(State(etat): State<Etat>, Json(evt): Json<EvenementOutil>) -> i
 }
 
 async fn observer(State(etat): State<Etat>, Json(evt): Json<EvenementOutil>) -> impl IntoResponse {
-    if session_reservee(&evt.session) {
+    if session_reservee(&evt.session) || aplomb_core::action::etiquettes_invalides(&evt).is_some() {
         return StatusCode::BAD_REQUEST;
     }
     let t = maintenant();
@@ -839,7 +855,10 @@ async fn observer(State(etat): State<Etat>, Json(evt): Json<EvenementOutil>) -> 
         contenu["contenu_non_fiable"] = json!(true);
     }
     if let Some(dl) = &evt.delegation {
-        contenu["delegation"] = json!({"type_agent": dl.type_agent, "id": dl.id});
+        contenu["delegation"] = json!({"type_agent": dl.type_agent, "id": dl.id, "parent": dl.parent});
+    }
+    if let Some(f) = &evt.fil {
+        contenu["fil"] = json!(f);
     }
     let Ok(cle) = interne.coffre.cle_ou_creer(&evt.session) else {
         return StatusCode::INTERNAL_SERVER_ERROR;

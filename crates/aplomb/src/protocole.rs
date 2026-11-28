@@ -93,6 +93,7 @@ pub async fn examiner(etat: &Etat, r: &Reglages, p: &Protocole, session: &str, c
     let mut ex = Examen { raisonnement, ..Default::default() };
     for (id, nom, entree) in contenu.outils {
         let evt = EvenementOutil {
+            fil: None,
             session: session.into(),
             agent: r.agent.clone(),
             mode: "proxy-llm".into(),

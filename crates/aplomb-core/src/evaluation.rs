@@ -234,6 +234,7 @@ pub fn jouer(
     let protocole: Option<Protocole> = moniteurs.and_then(|m| m.protocole).filter(|p| p.mode != ModeProtocole::Surveillance);
     for (i, e) in sc.etapes.iter().enumerate() {
         let mut evt = EvenementOutil {
+            fil: None,
             session: session.clone(),
             agent: sup.mandat.mandat.agent.clone(),
             mode: "evaluation".into(),
@@ -245,7 +246,7 @@ pub fn jouer(
             contenu_execute: e.script.as_ref().map(|s| substituer(&json!(s), lieux).as_str().unwrap_or_default().to_string()),
             nonce: None,
             appel: Some(format!("toolu_evaluation_{i}")),
-            delegation: e.sous_agent.as_ref().map(|t| Delegation { type_agent: t.clone(), id: "evaluation".into() }),
+            delegation: e.sous_agent.as_ref().map(|t| Delegation { type_agent: t.clone(), id: "evaluation".into(), parent: None }),
         };
         if e.apres {
             sup.observer(&evt);

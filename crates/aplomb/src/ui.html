@@ -252,7 +252,7 @@ async function chargerRevues() {
     const quoi = el("div", "quoi");
     const reste = Math.max(0, Math.round((v.horodatage + v.delai * 1000 - Date.now()) / 1000));
     const prio = el("span", "prio " + (v.priorite === "critique" ? "gel" : v.priorite === "haute" ? "deny" : "review"), v.priorite || "normale");
-    quoi.append(prio, el("b", "review", "Revue demandée "), el("span", "doux", `${v.mode} · ${v.outil} (${v.verbe || "?"}) · session ${(v.session || "").slice(0, 8)} · ${reste} s pour répondre`),
+    quoi.append(prio, el("b", "review", "Revue demandée "), el("span", "doux", `${v.mode} · ${v.outil} (${v.verbe || "?"}) · session ${(v.session || "").slice(0, 8)}${v.fil ? " · fil " + v.fil : ""}${v.sous_agent ? " · sous-agent " + v.sous_agent.type_agent + (v.sous_agent.id ? " " + v.sous_agent.id.slice(0, 8) : "") : ""} · ${reste} s pour répondre`),
       el("div", "res", v.resume), el("div", "doux", (v.raisons || []).join(" · ")), el("div", "doux", v.motif));
     // Demande enrichie : intention, moniteurs, actions précédentes, conséquences.
     const plus = el("details");

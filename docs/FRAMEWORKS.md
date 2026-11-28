@@ -216,6 +216,50 @@ Pour l'API Messages d'Anthropic : `aplomb.configurer_llm("anthropic")` (le clien
 native d'Ollama (`/api/chat`, et donc `ChatOllama`) est refusée ; utiliser l'API
 compatible OpenAI d'Ollama.
 
+## Qui agit, dans quel fil : suivre une session
+
+Dans un framework à plusieurs agents (LangGraph, CrewAI, AutoGen, code maison), on veut
+savoir, pour chaque action, quel agent la demande, dans quelle conversation, et quel
+sous-agent la fait. Aplomb range chaque action sur quatre niveaux :
+
+| Niveau | Ce que c'est | Qui le fixe | Effet sur la décision |
+|---|---|---|---|
+| **Agent** | Le rôle couvert par le mandat (`agent` du mandat) | Le mandat cosigné | Choisit le mandat |
+| **Session** | Une exécution de l'agent : un journal chaîné, des bornes, un gel | Le client (`session=`) | Bornes et gel comptent par session |
+| **Fil** | Une conversation ou une tâche dans la session (fil de discussion, branche d'un graphe) | Le client (`fil=`) | **Aucun** : étiquette de lecture |
+| **Sous-agent** | Un agent délégué : un type (ex. `redacteur`), une instance, et l'instance qui l'a lancé | Le client (`sous_agent(...)`) | Peut seulement **durcir** : le type désigne un mandat enfant, s'il existe |
+
+```python
+aplomb = Aplomb(session="dossier-R-118", fil="client-durand")
+redacteur = aplomb.sous_agent("redacteur", "r1")       # lancé par l'agent principal
+relecteur = redacteur.sous_agent("relecteur", "q1")    # lancé par le rédacteur
+relecteur.controler("envoyer_courriel", {...})          # journal : fil, type, instance, parent
+autre = aplomb.dans_fil("client-martin")               # même session, autre fil
+```
+
+**Règles :**
+- Ces étiquettes viennent du client : elles **aident à lire** le journal, sans jamais
+  assouplir une décision.
+  - Un fil ne remet pas les bornes à zéro et n'échappe pas au gel : bornes et gel restent
+    par session. Pour séparer les bornes, ouvrir une autre session.
+  - Un type de sous-agent sans mandat enfant est jugé par le mandat de l'agent. Avec un
+    mandat enfant, il est jugé par les deux, et le plus sévère l'emporte.
+- Le fil et les champs du sous-agent font au plus 96 caractères, sans caractère de
+  contrôle. Sinon, l'API répond 400 et le client rend un refus.
+- Ils sont journalisés **en clair**, contrairement aux ressources, qui sont scellées.
+  N'y mettre que des identifiants opaques (`client-4821`), jamais un nom ou un texte
+  du client.
+- Avec Claude Code, le hook transmet déjà le sous-agent (`agent_type`, `agent_id`). Une
+  session Claude Code n'a qu'un fil.
+
+**Lire une session :**
+- `aplomb mermaid --session dossier-R-118` dessine un participant par sous-agent. Chaque
+  action part de celui qui l'a demandée, et le fil est indiqué devant l'action.
+- `aplomb mermaid --session dossier-R-118 --fil client-durand` ne garde que ce fil. Les
+  entrées d'ouverture et d'administration restent, pour garder le contexte.
+- Dans le journal (JSONL), chaque décision, observation et revue porte `fil` et
+  `delegation` (`type_agent`, `id`, `parent`, `mandat_enfant`).
+
 ## Ce que le point de collecte garantit, et ce qu'il ne garantit pas
 
 **Garanti, pour chaque outil qui passe par `controler` ou le décorateur :**
@@ -273,7 +317,9 @@ action qui demande un humain :
 
 | Appel | Effet |
 |---|---|
-| `Aplomb(url, session, agent, cle_serveur, delai)` | client ; `agent` = `agent:` du mandat |
+| `Aplomb(url, session, agent, cle_serveur, delai, fil=None)` | client ; `agent` = `agent:` du mandat ; `fil` : étiquette de lecture |
+| `sous_agent(type, id=None)` | client du sous-agent : même session et même fil ; le parent est l'instance courante |
+| `dans_fil(fil)` | client du même agent dans un autre fil de la session |
 | `controler(outil, entree, appel=None)` | décision ; rend la réponse si `allow`, sinon `ActionRefusee` |
 | `decider(outil, entree)` | la décision brute, sans lever (toute anomalie = `deny`) |
 | `observer(outil, entree, resultat)` | phase « après » ; ne lève jamais, rend `False` en cas d'échec |

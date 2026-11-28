@@ -110,11 +110,56 @@ fn champ<'a>(v: &'a Value, cle: &str) -> &'a str {
 /// Diagramme de séquence d'une session ; au-delà de `max` actions, les plus anciennes
 /// sont résumées par une note.
 pub fn sequence(entrees: &[Entree], max: usize) -> String {
+    sequence_du_fil(entrees, max, None)
+}
+
+/// Sous-agent d'une entrée (type, instance, parent), s'il y en a un.
+fn sous_agent(c: &Value) -> Option<(String, String, String)> {
+    let d = c.get("delegation")?;
+    let t = champ(d, "type_agent");
+    (!t.is_empty()).then(|| (t.to_string(), champ(d, "id").to_string(), champ(d, "parent").to_string()))
+}
+
+/// Comme [`sequence`], limité à un fil (`Some`) : seules ses actions sont gardées, avec
+/// l'ouverture de la session et l'administration pour le contexte. Chaque sous-agent est
+/// un participant ; une action part de celui qui l'a demandée.
+pub fn sequence_du_fil(entrees: &[Entree], max: usize, fil: Option<&str>) -> String {
+    let garder = |e: &&Entree| match fil {
+        None => true,
+        Some(f) => matches!(e.type_.as_str(), "session" | "administration") || champ(&e.contenu, "fil") == f,
+    };
+    let entrees: Vec<&Entree> = entrees.iter().filter(garder).collect();
+    // Participants des sous-agents, dans l'ordre d'apparition : (type, instance) → D1, D2…
+    let mut delegues: Vec<(String, String, String)> = Vec::new();
+    for e in &entrees {
+        if let Some((t, id, parent)) = sous_agent(&e.contenu) {
+            if !delegues.iter().any(|(t2, id2, _)| *t2 == t && *id2 == id) {
+                delegues.push((t, id, parent));
+            }
+        }
+    }
+    let qui = |c: &Value| -> String {
+        sous_agent(c)
+            .and_then(|(t, id, _)| delegues.iter().position(|(t2, id2, _)| *t2 == t && *id2 == id))
+            .map(|i| format!("D{}", i + 1))
+            .unwrap_or_else(|| "A".to_string())
+    };
+    let du_fil = |c: &Value| -> String {
+        match (fil, champ(c, "fil")) {
+            (None, f) if !f.is_empty() => format!("fil {} · ", texte(f, 30)),
+            _ => String::new(),
+        }
+    };
     let mut l = vec!["sequenceDiagram".to_string()];
     let session = entrees.first().map(|e| e.session.as_str()).unwrap_or("");
     let ouverture = entrees.iter().find(|e| e.type_ == "session").map(|e| &e.contenu);
     let agent = ouverture.map(|c| champ(c, "agent")).filter(|a| !a.is_empty()).unwrap_or("agent");
     l.push(format!("    participant A as Agent ({})", texte(agent, 40)));
+    for (i, (t, id, parent)) in delegues.iter().enumerate() {
+        let instance = if id.is_empty() { String::new() } else { format!(" {}", texte(id, 12)) };
+        let lance = if parent.is_empty() { String::new() } else { format!(", lancé par {}", texte(parent, 12)) };
+        l.push(format!("    participant D{} as Sous-agent {}{instance}{lance}", i + 1, texte(t, 30)));
+    }
     l.push("    participant S as Aplomb".into());
     l.push("    participant O as Outils".into());
     l.push("    participant H as Humain".into());
@@ -140,8 +185,11 @@ pub fn sequence(entrees: &[Entree], max: usize) -> String {
     if let Some(m) = mention {
         l.push(format!("    Note over A,H: {m}"));
     }
+    if let Some(f) = fil {
+        l.push(format!("    Note over A,H: fil {} seulement", texte(f, 40)));
+    }
 
-    let actions: Vec<&Entree> = entrees.iter().filter(|e| e.type_ != "session").collect();
+    let actions: Vec<&Entree> = entrees.iter().copied().filter(|e| e.type_ != "session").collect();
     let omises = actions.len().saturating_sub(max);
     if omises > 0 {
         l.push(format!("    Note over A,H: {omises} entrées plus anciennes omises"));
@@ -154,7 +202,8 @@ pub fn sequence(entrees: &[Entree], max: usize) -> String {
         match e.type_.as_str() {
             "decision" => {
                 let outil = format!("{} {}", texte(champ(c, "outil"), 30), texte(champ(c, "verbe"), 20));
-                l.push(format!("    A->>S: {n}. {outil} {}", designation(c)));
+                let p = qui(c);
+                l.push(format!("    {p}->>S: {n}. {}{outil} {}", du_fil(c), designation(c)));
                 // Un avis qui a durci la décision (borne, moniteur) en est la vraie cause.
                 let durci_par = c
                     .get("avis")
@@ -166,13 +215,13 @@ pub fn sequence(entrees: &[Entree], max: usize) -> String {
                 match champ(c, "verdict") {
                     "allow" => l.push("    S->>O: autorisé".into()),
                     "review" => l.push(format!("    S->>H: revue demandée ({regle})")),
-                    "gel" if gelee => l.push("    S--xA: GEL (session déjà gelée)".into()),
+                    "gel" if gelee => l.push(format!("    S--x{p}: GEL (session déjà gelée)")),
                     "gel" => {
                         gelee = true;
-                        l.push(format!("    S--xA: GEL ({regle})"));
+                        l.push(format!("    S--x{p}: GEL ({regle})"));
                         l.push("    Note over A,S: session gelée".into());
                     }
-                    autre => l.push(format!("    S--xA: {} ({regle})", texte(&autre.to_uppercase(), 10))),
+                    autre => l.push(format!("    S--x{p}: {} ({regle})", texte(&autre.to_uppercase(), 10))),
                 }
             }
             "observation" => {
@@ -198,7 +247,7 @@ pub fn sequence(entrees: &[Entree], max: usize) -> String {
                     .map(|a| a.iter().filter_map(|o| o.get("nom").unwrap_or(o).as_str()).collect())
                     .unwrap_or_default();
                 let demandes = if outils.is_empty() { String::new() } else { format!(" — outils demandés : {}", texte(&outils.join(", "), 60)) };
-                l.push(format!("    O-->>A: {n}. {issue} : {outil} {}{demandes}", designation(c)));
+                l.push(format!("    O-->>{}: {n}. {}{issue} : {outil} {}{demandes}", qui(c), du_fil(c), designation(c)));
             }
             "administration" => {
                 let action = champ(c, "action");
@@ -329,5 +378,34 @@ mod tests {
         let f = j.chemin("s");
         std::fs::write(&f, std::fs::read_to_string(&f).unwrap().replace("deny", "allow")).unwrap();
         assert!(lire_session(&f).is_err());
+    }
+
+    #[test]
+    fn sous_agents_et_fils() {
+        let d = std::env::temp_dir().join(format!("aplomb-mermaid-fils-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let mut j = Journal::ouvrir(&d).unwrap();
+        j.ajouter("s", "session", json!({"mandat": "m", "version": 1, "agent": "framework-python"}), 1).unwrap();
+        let r1 = json!({"type_agent": "redacteur", "id": "r1"});
+        let q1 = json!({"type_agent": "relecteur", "id": "q1", "parent": "r1"});
+        j.ajouter("s", "decision", json!({"outil": "lire", "verbe": "lire", "verdict": "allow", "regle": "r", "fil": "client-4821"}), 2).unwrap();
+        j.ajouter("s", "decision", json!({"outil": "rediger", "verbe": "ecrire", "verdict": "allow", "regle": "r", "fil": "client-4821", "delegation": r1}), 3).unwrap();
+        j.ajouter("s", "decision", json!({"outil": "envoyer", "verbe": "envoyer", "verdict": "deny", "regle": "externe", "fil": "client-4821", "delegation": q1}), 4).unwrap();
+        j.ajouter("s", "observation", json!({"outil": "rediger", "verbe": "ecrire", "fil": "client-4821", "delegation": r1}), 5).unwrap();
+        j.ajouter("s", "decision", json!({"outil": "lire", "verbe": "lire", "verdict": "allow", "regle": "r", "fil": "client-7310"}), 6).unwrap();
+        let e = lire_session(&j.chemin("s")).unwrap();
+
+        let m = sequence(&e, 200);
+        assert!(m.contains("participant D1 as Sous-agent redacteur r1"), "{m}");
+        assert!(m.contains("participant D2 as Sous-agent relecteur q1, lancé par r1"), "{m}");
+        // Chaque action part de son auteur ; le refus revient au relecteur.
+        assert!(m.contains("A->>S: 2. fil client-4821 · lire lire"), "{m}");
+        assert!(m.contains("D1->>S: 3. fil client-4821 · rediger ecrire"), "{m}");
+        assert!(m.contains("D2->>S: 4.") && m.contains("S--xD2: DENY (externe)"), "{m}");
+        assert!(m.contains("O-->>D1: 5."), "{m}");
+        // Un seul fil : l'autre disparaît, l'ouverture reste.
+        let f = sequence_du_fil(&e, 200, Some("client-7310"));
+        assert!(f.contains("fil client-7310 seulement") && f.contains("A->>S: 6. lire") && !f.contains("rediger") && !f.contains("participant D1"), "{f}");
+        assert!(f.contains("mandat m v1"), "{f}");
     }
 }

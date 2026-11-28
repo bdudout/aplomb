@@ -22,6 +22,7 @@ fn superviseur_de(m: Mandat) -> Superviseur {
 
 fn evt(session: &str, outil: &str, entree: Value) -> EvenementOutil {
     EvenementOutil {
+        fil: None,
         session: session.into(),
         agent: "agent-reclamations".into(),
         mode: "passerelle-mcp".into(),

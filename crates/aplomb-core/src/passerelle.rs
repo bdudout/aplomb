@@ -95,6 +95,7 @@ pub fn adresse_interne(ip: IpAddr) -> bool {
 /// Événement à juger pour une connexion de la passerelle.
 pub fn evenement(cible: &Cible, session: &str, agent: &str, cwd: &str) -> EvenementOutil {
     EvenementOutil {
+        fil: None,
         session: session.into(),
         agent: agent.into(),
         mode: "passerelle".into(),

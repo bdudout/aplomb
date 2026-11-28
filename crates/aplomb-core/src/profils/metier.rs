@@ -839,6 +839,7 @@ mod tests {
 
     pub(crate) fn evt(outil: &str, entree: Value) -> EvenementOutil {
         EvenementOutil {
+            fil: None,
             session: "s".into(),
             agent: "agent-reclamations".into(),
             mode: "test".into(),

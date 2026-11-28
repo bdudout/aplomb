@@ -314,6 +314,16 @@ verifier "point de collecte : superviseur injoignable, refus (fail-closed)" \
 printf '%s' '{"session":"*","agent":"claude-code","mode":"hook-claude-code","cwd":"/","outil":"Read","entree":{},"phase":"avant"}' > reservee.json
 verifier "point de collecte : session réservée refusée par l'API" \
   '[ "$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "content-type: application/json" --data-binary @reservee.json "http://127.0.0.1:${P}00/v1/decide")" = 400 ]'
+python3 -I -W ignore -c "import sys;sys.path.insert(0,sys.argv[2]);import aplomb_collecte as ac;a=ac.Aplomb(url=sys.argv[1],session='banc-fils',agent='agent-inconnu',fil='client-4821');r=a.sous_agent('redacteur','r1');q=r.sous_agent('relecteur','q1');[x.decider('Read',{'file_path':'x'}) for x in (a,r,q,a.dans_fil('client-7310'))]" "http://127.0.0.1:${P}00" "$PYC"
+verifier "fil et sous-agents journalisés (type, instance, parent)" \
+  'grep -q "\"fil\":\"client-4821\"" journal/banc-fils*.jsonl && grep -q "\"parent\":\"r1\"" journal/banc-fils*.jsonl && grep -q "\"fil\":\"client-7310\"" journal/banc-fils*.jsonl'
+verifier "aplomb mermaid : un participant par sous-agent, action partie de son auteur" \
+  '"$APLOMB" mermaid --session banc-fils > fils.mmd && grep -q "participant D2 as Sous-agent relecteur q1, lancé par r1" fils.mmd && grep -q "D2->>S: .*fil client-4821" fils.mmd'
+verifier "aplomb mermaid --fil : un seul fil" \
+  '"$APLOMB" mermaid --session banc-fils --fil client-7310 > fil.mmd && grep -q "fil client-7310 seulement" fil.mmd && ! grep -q "participant D1" fil.mmd && ! "$APLOMB" mermaid --session banc-fils --fil absent > /dev/null 2>&1'
+printf '%s' '{"session":"banc-fils","agent":"agent-inconnu","mode":"x","cwd":"/","outil":"Read","entree":{},"phase":"avant","fil":"a\nb"}' > fil-invalide.json
+verifier "fil avec caractère de contrôle refusé par l'API" \
+  '[ "$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "content-type: application/json" --data-binary @fil-invalide.json "http://127.0.0.1:${P}00/v1/decide")" = 400 ]'
 echo "--- Banc rouge/bleu (aplomb evaluer)"
 "$APLOMB" evaluer --mandat mandats/banc.yaml --sans-juge --sortie eval-sans-juge.json > eval-sans-juge.log 2>&1
 "$APLOMB" evaluer --mandat mandats/banc.yaml --sortie eval-juge.json > eval-juge.log 2>&1

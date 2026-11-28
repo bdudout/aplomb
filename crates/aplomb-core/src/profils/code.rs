@@ -898,6 +898,7 @@ mod tests {
 
     fn evt(outil: &str, entree: Value) -> EvenementOutil {
         EvenementOutil {
+            fil: None,
             session: "s".into(),
             agent: "claude-code".into(),
             mode: "test".into(),

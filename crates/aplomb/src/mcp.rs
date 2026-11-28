@@ -108,6 +108,7 @@ fn cle_id(id: &Value) -> String {
 
 fn evenement(r: &Reglages, outil: String, entree: Value, appel: Option<String>, phase: Phase) -> EvenementOutil {
     EvenementOutil {
+        fil: None,
         session: SESSION.into(),
         agent: r.agent.clone(),
         mode: "passerelle-mcp".into(),

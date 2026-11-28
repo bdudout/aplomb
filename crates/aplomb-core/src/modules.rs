@@ -377,6 +377,7 @@ mod tests {
 
     fn evt() -> EvenementOutil {
         EvenementOutil {
+            fil: None,
             session: "s".into(),
             agent: "a".into(),
             mode: "hook".into(),
