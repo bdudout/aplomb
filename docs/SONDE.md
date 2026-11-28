@@ -45,7 +45,7 @@ moniteurs:
 
 - **`aplomb cosigner`** pose l'empreinte des poids (`poids_sha256`) dans le mandat.
   - `aplomb serve` refuse de démarrer si les poids ont changé depuis : « poids de la sonde … modifiés depuis la cosignature : faire recosigner le mandat ».
-  - Une sonde est une règle de décision au même titre que les fichiers Cedar : elle passe par les quatre yeux (EF-G1).
+  - Une sonde est une règle de décision au même titre que les fichiers Cedar : elle passe par la cosignature du mandat, à quatre yeux si la gouvernance l'exige (EF-G1).
 - **Sans `poids`**, le serveur applique la sonde lui-même et ne rend que le score.
   - C'est plus simple, mais les poids ne sont alors pas liés au mandat.
   - Ne le faire que si le serveur est lui-même sous contrôle.
@@ -186,7 +186,7 @@ Seuls les éléments nécessaires au contrat du moniteur interne ont été ajout
 | Élément | Justification |
 |---|---|
 | Profil de déploiement au démarrage, dans l'en-tête de chaque session, dans les preuves (art. 15) et le reporting MCP (`lister_systemes`) | Un auditeur doit savoir quels moniteurs protégeaient une décision donnée ; le dossier de preuves et l'outil de gouvernance le lisent sans ouvrir le mandat |
-| Empreinte des poids liée au mandat par la cosignature, vérifiée au démarrage | La sonde décide comme une règle : la changer sans quatre yeux contournerait la gouvernance (EF-G1) |
+| Empreinte des poids liée au mandat par la cosignature, vérifiée au démarrage | La sonde décide comme une règle : la changer sans cosignature contournerait la gouvernance (EF-G1) |
 | URL de la sonde limitée à la machine (`http://127.0.0.1`), délai borné à 2 s | Les activations rejouent le contenu des actions, données personnelles comprises : elles ne quittent pas la machine (EF-P5) ; le hook attend la décision 8 s au plus |
 | Plancher configurable et budget de consultations par session | Une sonde en panne ne doit ni bloquer l'agent sans fin, ni le laisser passer à l'insu de l'opérateur : le choix est explicite et journalisé (EF-F3, EF-K3) |
 | Coût mesuré (consultations, latence, pannes) dans `aplomb evaluer` et Aplomb Watch | Un moniteur se juge sur ce qu'il attrape **et** sur ce qu'il coûte (EF-E5, EF-H3) |

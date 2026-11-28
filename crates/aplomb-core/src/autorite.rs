@@ -138,7 +138,7 @@ pub enum Refus {
     Session,
     #[error("fichier de comptes invalide : {0}")]
     Fichier(String),
-    #[error("compte suspendu pour inactivité : le faire réactiver par deux autres comptes (aplomb admin … reactiver --cible <compte>)")]
+    #[error("compte suspendu pour inactivité : le faire réactiver par un autre compte, deux en quatre yeux (aplomb admin … reactiver --cible <compte>)")]
     Suspendu,
     #[error("second facteur requis : ajouter --code <code de l'application d'authentification>")]
     CodeRequis,
@@ -184,6 +184,9 @@ pub struct Autorite {
     /// Comptes suspendus pour inactivité.
     suspendus: HashSet<String>,
     identite: crate::identite::ConfigIdentite,
+    /// Double regard sur le dégel et la réactivation (seuil de gouvernance de 2 au moins).
+    /// Sans lui (mode seul), un opérateur dégèle seul et un compte en réactive un autre.
+    quatre_yeux: bool,
 }
 
 fn aleatoire() -> String {
@@ -222,7 +225,19 @@ impl Autorite {
             externes: HashMap::new(),
             suspendus: HashSet::new(),
             identite: fichier.identite,
+            quatre_yeux: true,
         })
+    }
+
+    /// Règle le double regard sur le dégel et la réactivation (suivre le seuil de la
+    /// gouvernance : [`crate::gouvernance::Confiance::quatre_yeux`]).
+    pub fn avec_quatre_yeux(mut self, actif: bool) -> Self {
+        self.quatre_yeux = actif;
+        self
+    }
+
+    pub fn quatre_yeux(&self) -> bool {
+        self.quatre_yeux
     }
 
     pub fn depuis_yaml(texte: &str) -> Result<Self, Refus> {
@@ -235,7 +250,7 @@ impl Autorite {
     pub fn depuis_yaml_cosigne(texte: &str, confiance: &crate::gouvernance::Confiance) -> Result<(Self, Vec<String>), Refus> {
         let f: FichierComptes = serde_yaml::from_str(texte).map_err(|e| Refus::Fichier(e.to_string()))?;
         let signataires = confiance.verifier(&f.octets_signes(), &f.signatures).map_err(Refus::Fichier)?;
-        Ok((Self::nouvelle(f)?, signataires))
+        Ok((Self::nouvelle(f)?.avec_quatre_yeux(confiance.quatre_yeux()), signataires))
     }
 
     pub fn roles(&self, compte: &str) -> Vec<Role> {
@@ -351,6 +366,11 @@ impl Autorite {
         if compte == cible {
             return Err(Refus::QuatreYeux);
         }
+        // Mode seul : un autre compte que le compte visé suffit.
+        if !self.quatre_yeux {
+            self.suspendus.remove(cible);
+            return Ok(Issue::Reactivation { cible: cible.to_string(), demandeur: compte.to_string(), approbateur: compte.to_string() });
+        }
         let cle = Some(format!("reactiver:{cible}"));
         match self.demandes.get(&cle) {
             Some(d) if d.compte == compte => Err(Refus::QuatreYeux),
@@ -392,6 +412,12 @@ impl Autorite {
             }
             Operation::Degel => {
                 self.exiger(compte, &[Role::Operateur, Role::Approbateur])?;
+                // Mode seul : l'opérateur dégèle sans second compte (journalisé comme tel).
+                if !self.quatre_yeux {
+                    self.exiger(compte, &[Role::Operateur])?;
+                    self.demandes.remove(&session);
+                    return Ok(Issue::Degel { demandeur: compte.to_string(), approbateur: compte.to_string() });
+                }
                 match self.demandes.get(&session) {
                     Some(d) if d.compte == compte => Err(Refus::QuatreYeux),
                     Some(_) => {
@@ -567,6 +593,18 @@ mod tests {
             Ok(Issue::Degel { demandeur: "alice".into(), approbateur: "bob".into() })
         );
         assert!(b.demandes_partagees().is_empty());
+    }
+
+    #[test]
+    fn mode_seul_degel_sans_second_compte() {
+        let mut a = autorite().avec_quatre_yeux(false);
+        assert_eq!(
+            a.traiter(&req("alice", 1, Operation::Degel), T),
+            Ok(Issue::Degel { demandeur: "alice".into(), approbateur: "alice".into() })
+        );
+        // L'approbateur ne fait toujours qu'approuver : il ne dégèle pas seul.
+        assert!(matches!(a.traiter(&req("bob", 2, Operation::Degel), T), Err(Refus::Role(_))));
+        assert!(autorite().quatre_yeux());
     }
 
     #[test]

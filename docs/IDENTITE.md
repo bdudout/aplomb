@@ -1,8 +1,9 @@
 # Identité : MFA, SSO, revue des comptes
 
 Par défaut, Aplomb n'a besoin ni d'annuaire ni de second facteur. Chaque compte a sa clé
-ed25519, protégée par la phrase de passe. Assouplir (dégeler, cosigner) demande toujours
-deux personnes.
+ed25519, protégée par la phrase de passe. En mode seul (défaut), une personne signe et
+dégèle ; avec les quatre yeux (`aplomb gouvernance quatre-yeux --membre <id>`), assouplir
+(dégeler, cosigner, réactiver) demande deux personnes.
 
 Les trois options ci-dessous se déclarent dans `comptes.yaml`, sous `identite:`. Elles
 sont donc **cosignées** avec la liste des comptes : personne ne peut retirer seul le second
@@ -66,8 +67,8 @@ compte et la phrase de passe, ou Touch ID.
 - **Le SSO authentifie, il ne décide pas.**
   - Une identité SSO n'a de rôles que le temps de sa session.
   - Elle ne peut pas cosigner : les mandats et les comptes restent signés par des clés.
-  - Elle ne peut pas approuver sa propre demande : les quatre yeux s'appliquent comme
-    pour les autres comptes.
+  - Avec les quatre yeux, elle ne peut pas approuver sa propre demande, comme les autres
+    comptes.
 - **Avec `mfa`**, le fournisseur doit attester un second facteur (`amr` : `mfa`, `otp`,
   `hwk`, etc.). Sinon, la connexion est refusée. C'est au fournisseur d'imposer la MFA à
   ces groupes (accès conditionnel).
@@ -84,11 +85,12 @@ essayés.
   toutes les heures. L'activité, ce sont les requêtes signées, les connexions et les
   réponses aux revues ; elle est suivie dans `activite-comptes.json`.
 - La suspension est journalisée et diffusée au SIEM si l'option est active.
-- La réactivation demande deux comptes, dont aucun n'est le compte visé :
+- La réactivation se fait par un autre compte que le compte visé. Avec les quatre yeux,
+  il en faut deux, dont aucun n'est le compte visé :
 
 ```bash
-aplomb admin --compte alice reactiver --cible bob --code …
-aplomb admin --compte carole reactiver --cible bob --code …
+aplomb admin --compte alice reactiver --cible bob --code …     # mode seul : suffit
+aplomb admin --compte carole reactiver --cible bob --code …    # quatre yeux : second compte
 ```
 
 **Campagne de revue**, par exemple chaque trimestre :

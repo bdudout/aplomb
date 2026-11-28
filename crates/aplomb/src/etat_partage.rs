@@ -431,7 +431,7 @@ impl Partage {
         Ok((global, sessions))
     }
 
-    /// Écrit les gels locaux (ajout seulement : seul un dégel à quatre yeux en retire).
+    /// Écrit les gels locaux (ajout seulement : seul un dégel approuvé en retire).
     fn ecrire_gels(&mut self, global: bool, sessions: &[String], maintenant: u64) -> Result<(), String> {
         for s in sessions {
             session_valide(s)?;

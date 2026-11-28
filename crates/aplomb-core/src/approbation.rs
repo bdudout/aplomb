@@ -109,7 +109,7 @@ pub fn consequences(delai_s: u64) -> Value {
         "approuver": "l'action s'exécute une fois ; l'approbation et le compte sont journalisés",
         "refuser": "l'agent reçoit un refus et peut proposer autre chose ; la session continue",
         "sans_reponse": format!("refus après {delai_s} s"),
-        "geler": "en cas de doute : bouton Geler, la session s'arrête aussitôt (dégel à quatre yeux)",
+        "geler": "en cas de doute : bouton Geler, la session s'arrête aussitôt (le dégel est journalisé)",
     })
 }
 

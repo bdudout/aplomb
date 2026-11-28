@@ -27,7 +27,7 @@ son en-tête, la liste des modules actifs sur la décision, avec leur version et
 | 8 | diffusion | export SIEM : ECS, Splunk HEC, syslog, CEF, LEEF, OTLP, webhook (voir [DIFFUSION.md](DIFFUSION.md)) |
 | 9 | reporting | reporting MCP, dossier de preuves AI Act, rapports DORA, ISO/IEC 42001, NIS 2, envoi signé à un outil GRC, indicateurs |
 | 10 | visualisation | Aplomb Watch, vue gouvernance, panneaux déclarés (`panneaux.yaml`) |
-| 11 | identité | comptes à quatre yeux, MFA TOTP, SSO OpenID Connect, revue des comptes (voir [IDENTITE.md](IDENTITE.md)) |
+| 11 | identité | comptes (mode seul ou quatre yeux), MFA TOTP, SSO OpenID Connect, revue des comptes (voir [IDENTITE.md](IDENTITE.md)) |
 
 ## La règle d'or
 
@@ -142,6 +142,6 @@ machine, ce qui lit une donnée sensible. Le socle ne lit aucun verbe propre à 
 Pour faire tourner plusieurs instances d'un même mandat, l'option **état partagé**
 (`aplomb serve --etat-partage etat.sqlite` ou `postgres://…`, étape décision) met en
 commun les gels, les compteurs des bornes, les dégels et les nonces. Un gel posé sur une
-instance s'applique à toutes ; les bornes comptent pour toutes ensemble ; un dégel reste
-à quatre yeux, même entre deux instances ; un stockage injoignable fait refuser.
+instance s'applique à toutes ; les bornes comptent pour toutes ensemble ; un dégel à quatre yeux
+le reste entre deux instances ; un stockage injoignable fait refuser.
 Architectures de référence : [ARCHITECTURES.md](ARCHITECTURES.md). Voir [ETAT-PARTAGE.md](ETAT-PARTAGE.md).

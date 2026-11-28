@@ -46,7 +46,7 @@ flowchart LR
 **Mise en place :**
 
 ```bash
-aplomb init --membre alice --membre bob --mandat mandats/poste.yaml
+aplomb init --mandat mandats/poste.yaml          # seul ; durcir : aplomb gouvernance quatre-yeux --membre <id>
 aplomb serve --mandat mandats/poste.yaml --etat-partage ~/.local/share/aplomb/etat.sqlite
 ```
 

@@ -13,7 +13,7 @@ sous un autre agent que celui du mandat est refusé. Le reste ne change pas : r�
 signées sur le nonce, refus si le superviseur est injoignable, journal, bornes, gel.
 
 Une action en revue est refusée, pas perdue : l'agent reçoit le motif, et l'humain peut
-élargir le mandat (à quatre yeux) si l'action était légitime. Pour une vraie file de
+élargir le mandat (cosignature, à quatre yeux si la gouvernance l'exige) si l'action était légitime. Pour une vraie file de
 revue avec ces agents, faire passer leurs outils MCP par la passerelle MCP : la revue y
 attend la réponse d'un humain dans Aplomb Watch.
 

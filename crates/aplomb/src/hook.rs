@@ -290,7 +290,7 @@ pub fn executer(perimetre: &[PathBuf], cle_serveur: Option<&Path>, branchement: 
             "allow" => sortie_pre(agent, &evenement, Reponse::Rien, &motif),
             "review" => sortie_pre(agent, &evenement, Reponse::Demander, &motif),
             "deny" => sortie_pre(agent, &evenement, Reponse::Refuser, &motif),
-            _ => sortie_pre(agent, &evenement, Reponse::Refuser, &format!("SESSION GELÉE — {motif}. Le dégel demande deux comptes : aplomb admin --compte <id> degel --session <session>, puis un second compte dans les 10 minutes")),
+            _ => sortie_pre(agent, &evenement, Reponse::Refuser, &format!("SESSION GELÉE — {motif}. Dégel : aplomb admin --compte <id> degel --session <session> (en quatre yeux, puis un second compte dans les 10 minutes)")),
         },
     }
 }

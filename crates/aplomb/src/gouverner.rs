@@ -109,30 +109,41 @@ pub fn cosigner(fichier: &Path, compte: &str, cle: Option<&Path>, confiance: &Pa
     Ok(())
 }
 
+/// Identifiant proposé quand `init` n'en reçoit pas : l'utilisateur du poste.
+pub fn membre_par_defaut() -> String {
+    let u: String = std::env::var("USER").unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    if u.is_empty() { "admin".into() } else { u }
+}
+
 /// Parcours guidé : tout ce qu'il faut pour un premier `aplomb serve`, en une commande.
+///
+/// Une personne (défaut) : **mode seul**, seuil 1 ; elle opère et approuve. Deux personnes
+/// ou plus : quatre yeux, seuil 2 ; la première opère, les autres approuvent.
 pub fn init(membres: &[String], comptes: &Path, mandats: &[PathBuf], confiance: &Path) -> Result<(), String> {
-    if membres.len() < 2 {
-        return Err("indiquer deux personnes : aplomb init --membre <id> --membre <id> (quatre yeux)".into());
+    let membres: Vec<String> = if membres.is_empty() { vec![membre_par_defaut()] } else { membres.to_vec() };
+    let mut vus = std::collections::HashSet::new();
+    if let Some(d) = membres.iter().find(|m| !vus.insert(*m)) {
+        return Err(format!("membre {d} indiqué deux fois : les membres doivent être distincts"));
     }
-    if membres[0] == membres[1] {
-        return Err("les deux membres doivent être distincts".into());
-    }
+    let seul = membres.len() == 1;
+    let seuil = if seul { 1 } else { aplomb_core::gouvernance::SEUIL_QUATRE_YEUX };
     // 0. Phrase de passe : à la première installation, elle protège la clé maîtresse.
     if !crate::cle_maitresse::chemin().exists() {
         crate::cle_maitresse::initialiser()?;
     }
-    // 1. Comptes : créés s'ils n'existent pas (le premier opère, le second approuve).
+    // 1. Comptes : créés s'ils n'existent pas (seul : opère et approuve ; sinon le premier
+    // opère, les autres approuvent).
     let existants: FichierComptes = match std::fs::read_to_string(comptes) {
         Ok(t) => serde_yaml::from_str(&t).map_err(|e| e.to_string())?,
         Err(_) => FichierComptes { comptes: Vec::new(), signatures: Vec::new(), identite: Default::default() },
     };
     for (i, id) in membres.iter().enumerate() {
         if !existants.comptes.iter().any(|c| &c.id == id) {
-            let role = if i == 0 { Role::Operateur } else { Role::Approbateur };
-            admin::nouveau_compte(id, &[role], &admin::dossier_cles(), comptes)?;
+            let roles: &[Role] = if seul { &[Role::Operateur, Role::Approbateur] } else if i == 0 { &[Role::Operateur] } else { &[Role::Approbateur] };
+            admin::nouveau_compte(id, roles, &admin::dossier_cles(), comptes)?;
         }
     }
-    // 2. Fichier de confiance : les membres, seuil 2.
+    // 2. Fichier de confiance : les membres et le seuil.
     let f: FichierComptes = serde_yaml::from_str(&lire(comptes)?).map_err(|e| e.to_string())?;
     if confiance.exists() {
         println!("{} existe déjà : conservé", confiance.display());
@@ -147,11 +158,11 @@ pub fn init(membres: &[String], comptes: &Path, mandats: &[PathBuf], confiance: 
         if let Some(d) = confiance.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
-        ecrire_yaml(confiance, &FichierConfiance { seuil: 2, membres: membres_conf })?;
-        println!("fichier de confiance créé : {} (seuil 2)", confiance.display());
+        ecrire_yaml(confiance, &FichierConfiance { seuil, membres: membres_conf })?;
+        println!("fichier de confiance créé : {} (seuil {seuil}{})", confiance.display(), if seul { ", mode seul" } else { ", quatre yeux" });
     }
-    // 3. Cosignatures : comptes et mandats, par les deux membres.
-    for id in membres.iter().take(2) {
+    // 3. Cosignatures : comptes et mandats, par autant de membres que le seuil.
+    for id in membres.iter().take(seuil) {
         cosigner(comptes, id, None, confiance, false)?;
         for m in mandats {
             cosigner(m, id, None, confiance, false)?;
@@ -171,10 +182,51 @@ pub fn init(membres: &[String], comptes: &Path, mandats: &[PathBuf], confiance: 
             membres[0]
         ),
     }
-    println!(
-        "Les clés de {} et {} sont sur ce poste. Pour de vrais quatre yeux, chacun garde la sienne sur son propre poste.",
-        membres[0], membres[1]
-    );
+    if seul {
+        println!(
+            "Mode seul : {} signe, gèle et dégèle sans second regard. Pour durcir ensuite : Aplomb Watch, onglet « Configuration », \
+             ou {binaire} gouvernance quatre-yeux --membre <id>.",
+            membres[0]
+        );
+    } else {
+        println!("Les clés de {} sont sur ce poste. Pour de vrais quatre yeux, chacun garde la sienne sur son propre poste.", membres.join(", "));
+    }
+    Ok(())
+}
+
+/// Durcit une gouvernance seule en quatre yeux, en une commande : compte de la seconde
+/// personne (approbateur), fichier de confiance au seuil 2, comptes et mandats recosignés
+/// par les deux. Durcir ne demande qu'une personne : celle qui gouverne déjà.
+pub fn passer_quatre_yeux(nouveau: &str, comptes: &Path, mandats: &[PathBuf], confiance: &Path) -> Result<(), String> {
+    let mut conf: FichierConfiance = serde_yaml::from_str(&lire(confiance)?).map_err(|e| format!("{} : {e}", confiance.display()))?;
+    if conf.seuil >= aplomb_core::gouvernance::SEUIL_QUATRE_YEUX {
+        return Err(format!("quatre yeux déjà actifs (seuil {}, membres : {})", conf.seuil,
+            conf.membres.iter().map(|m| m.id.as_str()).collect::<Vec<_>>().join(", ")));
+    }
+    let actuel = conf.membres.first().map(|m| m.id.clone()).ok_or("fichier de confiance sans membre")?;
+    if conf.membres.iter().any(|m| m.id == nouveau) {
+        return Err(format!("{nouveau} est déjà membre : indiquer une seconde personne"));
+    }
+    let f: FichierComptes = serde_yaml::from_str(&lire(comptes)?).map_err(|e| e.to_string())?;
+    if !f.comptes.iter().any(|c| c.id == nouveau) {
+        admin::nouveau_compte(nouveau, &[Role::Approbateur], &admin::dossier_cles(), comptes)?;
+    }
+    let f: FichierComptes = serde_yaml::from_str(&lire(comptes)?).map_err(|e| e.to_string())?;
+    let c = f.comptes.iter().find(|c| c.id == nouveau).ok_or(format!("compte {nouveau} introuvable"))?;
+    conf.membres.push(Membre { id: nouveau.to_string(), cle_publique: c.cle_publique.clone() });
+    conf.seuil = aplomb_core::gouvernance::SEUIL_QUATRE_YEUX;
+    ecrire_yaml(confiance, &conf)?;
+    println!("fichier de confiance : seuil 2, membres {actuel} et {nouveau}");
+    for id in [actuel.as_str(), nouveau] {
+        cosigner(comptes, id, None, confiance, false)?;
+        for m in mandats {
+            cosigner(m, id, None, confiance, false)?;
+        }
+    }
+    println!();
+    println!("Quatre yeux actifs : cosigner, dégeler et réactiver demandent maintenant deux comptes distincts.");
+    println!("Redémarrer serve pour l'appliquer. La clé de {nouveau} est sur ce poste ({}) :", admin::dossier_cles().join(format!("{nouveau}.cle")).display());
+    println!("la déplacer sur le poste de {nouveau} pour un vrai double regard.");
     Ok(())
 }
 

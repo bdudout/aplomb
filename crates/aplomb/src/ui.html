@@ -53,6 +53,20 @@
   .serie i { flex:1; background:var(--review); min-height:1px; border-radius:2px 2px 0 0; }
   .revue details { margin-top:4px; font-size:13px; } .revue ul { margin:4px 0 0 18px; padding:0; }
   button.ok { border-color:var(--allow); color:var(--allow); }
+  .pt { display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:8px 0; border-bottom:1px solid var(--ligne); }
+  .pt .nom { font-family:ui-monospace, monospace; font-weight:600; min-width:200px; }
+  .pt .quoi { flex:1 1 260px; }
+  .pt.change { background:color-mix(in srgb, var(--review) 12%, transparent); }
+  #schema-points svg { width:100%; height:auto; max-width:980px; display:block; }
+  #schema-points text { font:12px system-ui, sans-serif; fill:var(--texte); }
+  #schema-points .petit { font-size:11px; fill:var(--doux); }
+  pre.cmd { background:var(--fond); border:1px solid var(--ligne); border-radius:6px; padding:8px; overflow-x:auto; white-space:pre-wrap; word-break:break-all; }
+  .niveau { margin-left:8px; border-color:var(--review); color:var(--review); font-size:12px; }
+  .niveau.dur { border-color:var(--allow); color:var(--allow); }
+  .etape { display:grid; grid-template-columns:28px 1fr; gap:4px 10px; padding:10px 0; border-bottom:1px solid var(--ligne); }
+  .etape .coche { font-size:18px; line-height:1; }
+  .etape.suivante { background:color-mix(in srgb, var(--review) 10%, transparent); border-radius:6px; }
+  .etape .badge { font-size:11px; text-transform:uppercase; border:1px solid currentColor; border-radius:4px; padding:0 5px; margin-left:6px; color:var(--doux); }
   .onglets { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:12px; }
   .onglets button[aria-selected="true"] { border-color:var(--texte); font-weight:600; }
   .tour { background:var(--carte); border:1px solid var(--ligne); border-radius:8px; padding:10px 12px; margin-bottom:10px; }
@@ -86,6 +100,7 @@
     <h1>Aplomb Watch — vue technique</h1>
     <div class="doux" id="mandat">chargement…</div>
   </div>
+  <button id="niveau" class="niveau" hidden title="Voir le panneau Configuration"></button>
   <div class="compteurs">
     <div class="compteur"><b class="allow" id="c-allow">0</b>allow</div>
     <div class="compteur"><b class="review" id="c-review">0</b>review</div>
@@ -108,7 +123,9 @@
     <button role="tab" id="o-chaine" aria-selected="false">Vue chaînée</button>
     <button role="tab" id="o-conso" aria-selected="false">Consommation</button>
     <button role="tab" id="o-gouv" aria-selected="false">Gouvernance</button>
+    <button role="tab" id="o-config" aria-selected="false">Configuration</button>
     <button role="tab" id="o-modules" aria-selected="false">Modules</button>
+    <button role="tab" id="o-points" aria-selected="false">Points de collecte</button>
     <button role="tab" id="o-tableaux" aria-selected="false">Tableaux</button>
   </div>
   <section id="v-tableaux" class="conso" hidden>
@@ -117,6 +134,23 @@
       <span class="doux">Panneaux déclarés dans panneaux.yaml, sur les indicateurs agrégés (rien de nominatif).</span>
     </div>
     <div id="tableaux" class="grille-panneaux"></div>
+  </section>
+  <section id="v-config" class="conso" hidden>
+    <div class="barre">
+      <button id="recharger-config">Actualiser</button>
+      <span class="doux">Aplomb démarre simple : une personne, tout filtré. Durcissez à votre rythme, étape par étape.</span>
+    </div>
+    <div id="config"></div>
+  </section>
+  <section id="v-points" class="conso" hidden>
+    <div class="barre">
+      <button id="recharger-points">Actualiser</button>
+      <label class="doux"><input type="checkbox" id="tous-points"> tous les points connus</label>
+      <span class="doux" id="resume-points"></span>
+    </div>
+    <div id="schema-points" class="tour" aria-label="Schéma des points de collecte"></div>
+    <div id="liste-points"></div>
+    <div id="brouillon-points" class="tour" hidden></div>
   </section>
   <section id="v-modules" class="conso" hidden>
     <div class="barre">
@@ -215,8 +249,16 @@ async function rafraichir() {
   const gelees = e.sessions_gelees.length ? `${e.sessions_gelees.length} session(s) gelée(s)` : "";
   const attente = e.degels_en_attente.map(d => `dégel ${d.session ? "de " + d.session.slice(0, 8) : "global"} demandé par ${d.demandeur}`);
   $("info").textContent = [gelees, ...attente].filter(Boolean).join(" · ");
+  const g = e.gouvernance || {};
+  quatreYeux = !!g.quatre_yeux;
+  const n = $("niveau"); n.hidden = false;
+  n.className = "niveau" + (quatreYeux ? " dur" : "");
+  n.textContent = quatreYeux ? `Quatre yeux (seuil ${g.seuil})` : "Mode seul · durcir →";
+  $("degeler").textContent = quatreYeux ? "Dégeler (4 yeux)" : "Dégeler";
+  $("degeler").title = quatreYeux ? "Deux comptes distincts sont nécessaires" : "Mode seul : un opérateur dégèle seul (journalisé)";
   return true;
 }
+let quatreYeux = true;
 
 function nonConnecte() {
   $("compte").textContent = "non connecté";
@@ -224,7 +266,7 @@ function nonConnecte() {
   for (const id of ["geler", "degeler", "verifier", "quitter"]) $(id).disabled = true;
 }
 
-const ISSUES = { "gel": "gel appliqué", "degel-en-attente": "dégel demandé : un second compte doit approuver", "degel": "dégel appliqué (quatre yeux)" };
+const ISSUES = { "gel": "gel appliqué", "degel-en-attente": "dégel demandé : un second compte doit approuver", "degel": "dégel appliqué" };
 
 async function admin(chemin) {
   const r = await fetch(chemin, { method: "POST", headers: { "X-Aplomb": "1", "Content-Type": "application/json" }, body: "{}" });
@@ -234,7 +276,7 @@ async function admin(chemin) {
 }
 
 $("geler").onclick = () => {
-  if (confirm("Geler toutes les sessions ? Les agents seront bloqués ; le dégel demandera deux comptes.")) admin("/admin/gel");
+  if (confirm("Geler toutes les sessions ? Les agents seront bloqués" + (quatreYeux ? " ; le dégel demandera deux comptes." : "."))) admin("/admin/gel");
 };
 $("degeler").onclick = () => admin("/admin/degel");
 $("quitter").onclick = async () => {
@@ -297,7 +339,7 @@ const court = (id) => id ? "…" + id.slice(-8) : "sans id";
 const heure = (t) => t ? new Date(t).toLocaleTimeString("fr-FR") : "—";
 
 function onglet(nom) {
-  for (const n of ["flux", "chaine", "conso", "gouv", "modules", "tableaux"]) {
+  for (const n of ["flux", "chaine", "conso", "gouv", "config", "modules", "points", "tableaux"]) {
     $("o-" + n).setAttribute("aria-selected", nom === n);
     $("v-" + n).hidden = nom !== n;
   }
@@ -305,6 +347,8 @@ function onglet(nom) {
   if (nom === "conso") chargerConso();
   if (nom === "gouv") chargerGouv();
   if (nom === "modules") chargerModules();
+  if (nom === "points") chargerPoints();
+  if (nom === "config") chargerConfig();
   if (nom === "tableaux") chargerTableaux();
 }
 
@@ -559,6 +603,195 @@ async function chargerChaine() {
   }
 }
 
+
+// --- Points de collecte : schéma construit depuis le mandat actif, et brouillon ---
+let points = null;        // réponse de /admin/points
+let brouillon = {};       // nom → mode choisi dans l'interface
+const PRINCIPAUX = ["hook-claude-code", "point-de-collecte-python", "passerelle", "passerelle-mcp"];
+
+async function chargerPoints() {
+  const r = await fetch("/admin/points");
+  if (r.status === 401) { nonConnecte(); return; }
+  points = await r.json();
+  brouillon = Object.fromEntries(points.points.map(p => [p.nom, p.mode]));
+  afficherPoints();
+}
+
+function pointsVisibles() {
+  const tous = $("tous-points").checked;
+  return points.points.filter(p => tous || p.declare || p.decisions > 0 || PRINCIPAUX.includes(p.nom) || brouillon[p.nom] !== p.mode);
+}
+
+function svgEl(nom, attrs, texte) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", nom);
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  if (texte !== undefined) e.textContent = texte;
+  return e;
+}
+
+function boite(svg, x, y, l, h, titre, sous, couleur, pointille) {
+  svg.appendChild(svgEl("rect", { x, y, width: l, height: h, rx: 8, fill: "var(--carte)", stroke: couleur || "var(--ligne)",
+    "stroke-width": 2, "stroke-dasharray": pointille ? "6 4" : "" }));
+  svg.appendChild(svgEl("text", { x: x + 10, y: y + 18 }, titre));
+  if (sous) svg.appendChild(svgEl("text", { x: x + 10, y: y + 34, class: "petit" }, sous));
+}
+
+function fleche(svg, x1, y1, x2, y2, couleur, pointille, etiquette) {
+  svg.appendChild(svgEl("line", { x1, y1, x2, y2, stroke: couleur, "stroke-width": 2, "stroke-dasharray": pointille ? "6 4" : "", "marker-end": "url(#pointe)" }));
+  if (etiquette) svg.appendChild(svgEl("text", { x: (x1 + x2) / 2 - 30, y: (y1 + y2) / 2 - 5, class: "petit" }, etiquette));
+}
+
+function dessinerSchema(visibles) {
+  const zone = $("schema-points"); zone.replaceChildren();
+  const enBrouillon = visibles.some(p => brouillon[p.nom] !== p.mode);
+  zone.appendChild(el("h3", "", enBrouillon ? "Schéma — BROUILLON (pas encore signé)" : `Schéma — mandat ${points.mandat.id} v${points.mandat.version}, tel qu'il s'applique`));
+  const H = 52, haut = 70, l = 980;
+  const h = haut + visibles.length * (H + 14) + 70;
+  const svg = svgEl("svg", { viewBox: `0 0 ${l} ${h}`, role: "img" });
+  const defs = svgEl("defs");
+  const m = svgEl("marker", { id: "pointe", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" });
+  m.appendChild(svgEl("path", { d: "M0,0 L10,5 L0,10 z", fill: "var(--doux)" }));
+  defs.appendChild(m); svg.appendChild(defs);
+  // Entrée : agent ↔ proxy LLM ↔ modèle.
+  boite(svg, 10, 10, 170, 44, "Agent / framework", "outils, sous-agents");
+  boite(svg, 330, 10, 300, 44, "① Entrée : proxy LLM", `journal ; protocole : ${points.entree.protocole}`, "var(--doux)");
+  boite(svg, 800, 10, 170, 44, "Modèle local", "Ollama, vLLM…");
+  fleche(svg, 180, 32, 328, 32, "var(--doux)");
+  fleche(svg, 630, 32, 798, 32, "var(--doux)");
+  // Décision et monde extérieur.
+  const yd = haut, hd = visibles.length * (H + 14) - 14;
+  boite(svg, 560, yd, 150, Math.max(hd, 44), "Décision Aplomb", "mandat, règles, moniteurs", "var(--texte)");
+  boite(svg, 800, yd, 170, Math.max(hd, 44), "Monde extérieur", "fichiers, réseau, API");
+  visibles.forEach((p, i) => {
+    const y = haut + i * (H + 14), mode = brouillon[p.nom], change = mode !== p.mode;
+    const journal = mode === "journalisation";
+    const couleur = journal ? "var(--review)" : "var(--allow)";
+    boite(svg, 230, y, 280, H, (change ? "✎ " : "") + p.nom, `${p.atteste ? "attesté par Aplomb" : "nom déclaré par le client"} · ${p.decisions} décision(s)`, couleur, journal);
+    fleche(svg, 180, 54, 228, y + H / 2, "var(--ligne)");
+    fleche(svg, 510, y + H / 2, 558, y + H / 2, couleur, journal);
+    fleche(svg, 710, y + H / 2, 798, y + H / 2, couleur, journal,
+      journal ? `journalisé : passe${p.laissees_passer ? ` (${p.laissees_passer} refus laissés)` : ""}` : "filtré");
+  });
+  // Ce qui s'applique partout.
+  const yb = h - 50;
+  svg.appendChild(svgEl("rect", { x: 10, y: yb, width: l - 20, height: 40, rx: 8, fill: "none", stroke: "var(--gel)", "stroke-width": 2 }));
+  svg.appendChild(svgEl("text", { x: 22, y: yb + 17 }, "Toujours appliqué, quel que soit le mode :"));
+  svg.appendChild(svgEl("text", { x: 22, y: yb + 33, class: "petit" }, points.toujours.join(" · ")));
+  zone.appendChild(svg);
+  const leg = el("p", "doux");
+  leg.append(el("span", "allow", "━ filtré"), " : la décision s'applique (refus, revue).  ",
+    el("span", "review", "┅ journalisé"), " : la décision est notée au journal, l'action passe.");
+  zone.appendChild(leg);
+}
+
+function afficherPoints() {
+  const visibles = pointsVisibles();
+  const journalises = points.points.filter(p => p.mode === "journalisation").length;
+  $("resume-points").textContent = `mandat ${points.mandat.id} v${points.mandat.version} · ${journalises} point(s) en journalisation · le reste est filtré`;
+  dessinerSchema(visibles);
+  const liste = $("liste-points"); liste.replaceChildren();
+  for (const p of visibles) {
+    const ligne = el("div", "pt" + (brouillon[p.nom] !== p.mode ? " change" : ""));
+    ligne.appendChild(el("span", "nom", p.nom));
+    const quoi = el("span", "quoi", p.description);
+    if (!p.atteste) quoi.title = "Le nom de ce point est déclaré par le client : tout client de l'API qui s'en réclame suit ce mode.";
+    ligne.appendChild(quoi);
+    const choix = el("select"); choix.setAttribute("aria-label", "Mode du point " + p.nom);
+    for (const [v, t] of [["filtrage", "Filtrage (défaut)"], ["journalisation", "Journalisation seule"]]) {
+      const o = el("option", null, t); o.value = v; o.selected = brouillon[p.nom] === v; choix.appendChild(o);
+    }
+    choix.onchange = () => { brouillon[p.nom] = choix.value; afficherPoints(); };
+    ligne.appendChild(choix);
+    liste.appendChild(ligne);
+  }
+  afficherBrouillon();
+}
+
+function afficherBrouillon() {
+  const zone = $("brouillon-points");
+  const changes = points.points.filter(p => brouillon[p.nom] !== p.mode);
+  zone.hidden = changes.length === 0; zone.replaceChildren();
+  if (!changes.length) return;
+  zone.appendChild(el("h3", "", "Brouillon : " + changes.map(p => `${p.nom} → ${brouillon[p.nom]}`).join(", ")));
+  const assouplit = changes.filter(p => brouillon[p.nom] === "journalisation");
+  zone.appendChild(el("p", assouplit.length ? "review" : "allow", assouplit.length
+    ? "Assouplissement : ces points ne seront plus filtrés. La cosignature le signalera comme une régression (--accepter-regression)."
+    : "Durcissement : ces points seront de nouveau filtrés."));
+  zone.appendChild(el("p", "doux", "Rien n'est signé ni appliqué depuis cette page : la signature reste sur le poste de chaque signataire."));
+  const barre = el("div", "barre");
+  const preparer = el("button", "ok", "Préparer le mandat");
+  const annuler = el("button", null, "Annuler le brouillon");
+  annuler.onclick = () => { brouillon = Object.fromEntries(points.points.map(p => [p.nom, p.mode])); afficherPoints(); };
+  barre.append(preparer, annuler); zone.appendChild(barre);
+  const sortie = el("div"); zone.appendChild(sortie);
+  preparer.onclick = async () => {
+    const r = await fetch("/admin/points/brouillon", { method: "POST", headers: { "X-Aplomb": "1", "Content-Type": "application/json" },
+      body: JSON.stringify({ points: brouillon }) });
+    const d = await r.json();
+    sortie.replaceChildren();
+    if (!r.ok) { sortie.appendChild(el("p", "deny", d.erreur || "erreur")); return; }
+    sortie.appendChild(el("p", "", "Étapes, dans un terminal :"));
+    sortie.appendChild(el("pre", "cmd", d.commandes.join("\n")));
+    const b = el("div", "barre");
+    const tel = el("button", "ok", "Télécharger le mandat");
+    tel.onclick = () => {
+      const a = el("a"); a.href = URL.createObjectURL(new Blob([d.yaml], { type: "application/yaml" }));
+      a.download = (points.mandat.fichier.split("/").pop() || "mandat.yaml"); a.click(); URL.revokeObjectURL(a.href);
+    };
+    const copier = el("button", null, "Copier les commandes");
+    copier.onclick = () => navigator.clipboard && navigator.clipboard.writeText(d.commandes.filter(c => !c.startsWith("#")).join("\n"));
+    b.append(tel, copier); sortie.appendChild(b);
+    const det = el("details"); det.appendChild(el("summary", null, "Voir le mandat préparé (YAML)"));
+    det.appendChild(el("pre", "cmd", d.yaml)); sortie.appendChild(det);
+  };
+}
+
+
+// --- Configuration : durcissement guidé ---
+async function chargerConfig() {
+  const r = await fetch("/admin/configuration");
+  if (r.status === 401) { nonConnecte(); return; }
+  const c = await r.json();
+  const zone = $("config"); zone.replaceChildren();
+  const res = el("div", "tour");
+  res.appendChild(el("h3", "", "Où en est la configuration"));
+  const ul = el("ul");
+  for (const [k, lib] of [["essentiel", "Essentiel"], ["recommandé", "Recommandé"], ["entreprise", "Entreprise (au besoin)"]]) {
+    const [f, t] = c.resume[k]; ul.appendChild(el("li", null, `${lib} : ${f} sur ${t}`));
+  }
+  res.appendChild(ul);
+  res.appendChild(el("p", "doux", c.gouvernance.quatre_yeux
+    ? `Gouvernance à quatre yeux (seuil ${c.gouvernance.seuil}) : ${c.gouvernance.membres.join(", ")}.`
+    : `Mode seul : ${c.gouvernance.membres.join(", ")} signe et dégèle. C'est le bon défaut pour découvrir et tester ; activez les quatre yeux dès qu'une seconde personne est disponible.`));
+  zone.appendChild(res);
+  for (const niveau of ["essentiel", "recommandé", "entreprise"]) {
+    const bloc = el("div", "tour");
+    bloc.appendChild(el("h3", "", niveau === "entreprise" ? "Entreprise : à activer au besoin" : niveau[0].toUpperCase() + niveau.slice(1)));
+    for (const e of c.etapes.filter(x => x.niveau === niveau)) {
+      const d = el("div", "etape" + (c.suivante === e.id ? " suivante" : ""));
+      d.appendChild(el("span", "coche " + (e.actif ? "allow" : "doux"), e.actif ? "✔" : "○"));
+      const corps = el("div");
+      const t = el("b", null, e.titre);
+      corps.appendChild(t);
+      if (c.suivante === e.id) corps.appendChild(el("span", "badge", "étape suivante"));
+      corps.appendChild(el("div", "doux", e.detail));
+      if (!e.actif) {
+        corps.appendChild(el("div", null, "Apporte : " + e.apporte));
+        corps.appendChild(el("div", "doux", "Coût : " + e.cout));
+        corps.appendChild(el("pre", "cmd", e.comment));
+        if (e.id === "points-filtres") { const b = el("button", null, "Ouvrir « Points de collecte »"); b.onclick = () => onglet("points"); corps.appendChild(b); }
+      }
+      d.appendChild(corps); bloc.appendChild(d);
+    }
+    zone.appendChild(bloc);
+  }
+}
+$("o-config").onclick = () => onglet("config");
+$("recharger-config").onclick = chargerConfig;
+$("niveau").onclick = () => onglet("config");
+$("o-points").onclick = () => onglet("points");
+$("recharger-points").onclick = chargerPoints;
+$("tous-points").onchange = () => points && afficherPoints();
 $("o-flux").onclick = () => onglet("flux");
 $("o-chaine").onclick = () => onglet("chaine");
 $("o-conso").onclick = () => onglet("conso");

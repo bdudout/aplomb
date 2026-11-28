@@ -289,8 +289,9 @@ Un point absent de la liste, ou un nom inconnu, est **filtré**.
 
 **Règles :**
 - **Passer un point en journalisation assouplit le contrôle.** C'est donc une modification
-  du mandat, cosignée à quatre yeux comme toutes les autres. Revenir au filtrage passe aussi
-  par le mandat. En urgence, une seule personne peut geler la session ou tout Aplomb.
+  du mandat, cosignée comme toutes les autres (à quatre yeux si la gouvernance l'exige), et
+  signalée comme une régression (`--accepter-regression`). Revenir au filtrage passe aussi
+  par le mandat ; l'onglet « Points de collecte » d'Aplomb Watch prépare les deux. En urgence, une seule personne peut geler la session ou tout Aplomb.
 - **Le gel s'applique toujours**, même en journalisation : gel posé par un opérateur, ou gel
   calculé (par exemple une borne critique dépassée).
 - Les protections qui ne viennent pas de la décision restent actives. Par exemple : le

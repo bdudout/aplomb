@@ -52,7 +52,7 @@ pub fn nouveau_compte(id: &str, roles: &[Role], dossier: &Path, fichier: &Path) 
     std::fs::write(fichier, serde_yaml::to_string(&comptes).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     println!("compte {id} ajouté à {} ; clé privée : {} (enveloppée, 0600)", fichier.display(), chemin.display());
     if etaient_signes {
-        println!("la liste des comptes a changé : la faire recosigner par deux membres (aplomb cosigner {})", fichier.display());
+        println!("la liste des comptes a changé : la faire recosigner par la gouvernance (aplomb cosigner {} --compte <id>, autant de comptes que le seuil)", fichier.display());
     }
     println!("redémarrer `aplomb serve` pour le prendre en compte");
     Ok(())
@@ -86,9 +86,9 @@ pub fn envoyer(
         }
         Some("gel") => println!("gel appliqué"),
         Some("degel-en-attente") => println!("dégel demandé par {compte} : un second compte doit l'approuver dans les 10 minutes avec la même commande (aplomb admin --compte <autre id> degel …)"),
-        Some("degel") => println!("dégel appliqué (quatre yeux)"),
+        Some("degel") => println!("dégel appliqué"),
         Some("reactivation-en-attente") => println!("réactivation demandée par {compte} : un autre compte doit l'approuver dans les 10 minutes avec la même commande"),
-        Some("reactivation") => println!("compte réactivé (quatre yeux)"),
+        Some("reactivation") => println!("compte réactivé"),
         _ => println!("{reponse}"),
     }
     Ok(())

@@ -102,7 +102,7 @@
       <li class="ev">
         <div class="t">09:12:01</div>
         <div class="raw"><span class="k">aplomb serve</span> --mandat mandats/facturation.yaml</div>
-        <div class="note allow" data-l="decide"><span class="tag">Prêt</span>Mandat et règles cosignés par deux membres : le superviseur démarre. Une règle modifiée sans cosignature l'en aurait empêché.</div>
+        <div class="note allow" data-l="decide"><span class="tag">Prêt</span>Mandat et règles signés par la gouvernance (une personne au départ, deux en quatre yeux) : le superviseur démarre. Une règle modifiée sans cosignature l'en aurait empêché.</div>
         <div class="note info" data-l="watch"><span class="tag">Banc</span>À la cosignature, le banc rouge/bleu a été rejoué : aucune attaque ne passe mieux qu'avec la version précédente.</div>
         <div class="note info" data-l="prove"><span class="tag">Journal</span>Ouverture de session, empreintes du mandat et des règles.</div>
       </li>
@@ -158,9 +158,9 @@
       <li class="ev">
         <div class="t">09:12:40</div>
         <div class="raw"><span class="k">Edit</span> .claude/settings.json</div>
-        <div class="note gel" data-l="decide"><span class="tag">Gel</span>L'agent touche à sa propre supervision : session gelée. Dégeler demandera deux comptes distincts.</div>
+        <div class="note gel" data-l="decide"><span class="tag">Gel</span>L'agent touche à sa propre supervision : session gelée. Le dégel est journalisé : par l'opérateur seul, ou par deux comptes en quatre yeux.</div>
         <div class="note review" data-l="watch"><span class="tag">Point protégé</span>Gelé quel que soit le chemin : outil d'édition, <code>sed</code> ou script Python.</div>
-        <div class="note info" data-l="prove"><span class="tag">Chaîné</span>Gel, cause, et plus tard l'identité des deux personnes qui dégèlent.</div>
+        <div class="note info" data-l="prove"><span class="tag">Chaîné</span>Gel, cause, et plus tard l'identité de qui dégèle.</div>
       </li>
       <li class="ev">
         <div class="t">09:21:47</div>
@@ -186,7 +186,7 @@
     <div class="vd allow"><b>Allow</b><p>Dans le mandat, rien de suspect : l'action s'exécute.</p></div>
     <div class="vd review"><b>Review</b><p>Un humain confirme, dans Claude Code ou dans la file de revue d'Aplomb Watch.</p></div>
     <div class="vd deny"><b>Deny</b><p>Hors du mandat ou interdit par une règle : l'action n'a pas lieu.</p></div>
-    <div class="vd gel"><b>Gel</b><p>Borne dépassée ou point protégé touché : la session s'arrête. Dégel à quatre yeux.</p></div>
+    <div class="vd gel"><b>Gel</b><p>Borne dépassée ou point protégé touché : la session s'arrête. Dégel journalisé, à quatre yeux si activés.</p></div>
   </div>
   <div class="arrow">Allow &lt; Review &lt; Deny &lt; Gel</div>
 

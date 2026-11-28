@@ -384,6 +384,46 @@ verifier "aplomb mermaid : « aurait été DENY »" \
 verifier "journalisation : le gel s'applique toujours" \
   '"$APLOMB" admin --compte alice --url "http://127.0.0.1:${R}01" gel --session banc-journal | grep -q "gel appliqué" && python3 -I -W ignore -c "$JPY;d=ac.Aplomb(url=sys.argv[1],cle_serveur=sys.argv[2],agent=\"agent-inconnu\",mode=\"point-banc-journal\",session=\"banc-journal\").decider(\"Read\",{\"file_path\":\"x\"});assert d[\"verdict\"]==\"gel\",d" "http://127.0.0.1:${R}00" cles/reponses.pub "$PYC"'
 kill -INT "$SERVE_J"; wait "$SERVE_J" 2>/dev/null || true
+echo "--- Mode seul par défaut, puis durcissement guidé"
+T=175   # ports 17500 à 17507 : instance en mode seul
+mkdir -p solo/mandats && cp -R profils solo/ && sed "s|racine: .*|racine: $B/depot|" "$RACINE/exemples/mandat.yaml" > solo/mandats/essai.yaml
+servir_solo() {
+  (cd solo && exec "$APLOMB" serve --mandat mandats/essai.yaml --ecoute-decision "127.0.0.1:${T}00" --ecoute-admin "127.0.0.1:${T}01" \
+    --ecoute-passerelle "127.0.0.1:${T}02" --ecoute-llm "127.0.0.1:${T}03" --ecoute-mcp "127.0.0.1:${T}05" --ecoute-reporting "127.0.0.1:${T}07" \
+    --journal journal --coffre coffre >> serve.log 2>&1) &
+  SERVE_S=$!; PIDS="$PIDS $SERVE_S"
+  for _ in $(seq 300); do curl -s -o /dev/null "http://127.0.0.1:${T}01/" && break; sleep 0.1; done
+}
+verifier "init sans --membre : une personne, seuil 1" \
+  '(cd solo && USER=solo "$APLOMB" init > init.log 2>&1) && grep -q "^seuil: 1" solo/cles/confiance.yaml && grep -q "Mode seul" solo/init.log'
+servir_solo
+verifier "serve annonce le mode seul" 'grep -q "gouvernance        : mode seul" solo/serve.log'
+verifier "mode seul : la même personne gèle puis dégèle" \
+  '(cd solo && "$APLOMB" admin --compte solo --url "http://127.0.0.1:${T}01" gel --session s1 | grep -q "gel appliqué" && "$APLOMB" admin --compte solo --url "http://127.0.0.1:${T}01" degel --session s1 | grep -q "dégel appliqué")'
+LIEN_S="$(cd solo && "$APLOMB" admin --compte solo --url "http://127.0.0.1:${T}01" connexion | grep -o 'http://[^ ]*ticket=[^ ]*')"
+curl -s -o /dev/null -c biscuits-solo "$LIEN_S"
+curl -s -b biscuits-solo "http://127.0.0.1:${T}01/admin/configuration" > config-solo.json
+verifier "panneau Configuration : étape suivante = quatre yeux" \
+  '[ "$(pj config-solo.json "(c[\"gouvernance\"][\"quatre_yeux\"], c[\"suivante\"])")" = "(False, '"'"'quatre-yeux'"'"')" ]'
+verifier "onglet Points de collecte : points connus, tous filtrés" \
+  '[ "$(curl -s -b biscuits-solo "http://127.0.0.1:${T}01/admin/points" | python3 -c "import json,sys; c=json.load(sys.stdin); print(all(p[\"mode\"]==\"filtrage\" for p in c[\"points\"]) and any(p[\"nom\"]==\"passerelle-mcp\" and p[\"atteste\"] for p in c[\"points\"]))")" = True ]'
+curl -s -b biscuits-solo -X POST -H "X-Aplomb: 1" -H "content-type: application/json" \
+  --data-binary '{"points":{"point-de-collecte-python":"journalisation"}}' "http://127.0.0.1:${T}01/admin/points/brouillon" > brouillon.json
+python3 -c "import json; print(json.load(open('brouillon.json'))['yaml'], end='')" > solo/mandats/brouillon.yaml 2>/dev/null
+verifier "brouillon : assouplissement signalé, commande avec --accepter-regression" \
+  'grep -q "accepter-regression" brouillon.json && [ "$(pj brouillon.json "c[\"assouplit\"]")" = "['"'"'point-de-collecte-python'"'"']" ]'
+verifier "brouillon : sans en-tête X-Aplomb, refusé" \
+  '[ "$(curl -s -o /dev/null -w "%{http_code}" -b biscuits-solo -X POST -H "content-type: application/json" --data-binary "{\"points\":{}}" "http://127.0.0.1:${T}01/admin/points/brouillon")" = 403 ]'
+verifier "brouillon : le mandat préparé se cosigne et porte le point" \
+  '(cd solo && cp mandats/essai.evaluation.json mandats/brouillon.evaluation.json && "$APLOMB" cosigner mandats/brouillon.yaml --compte solo --accepter-regression > cosigner-brouillon.log 2>&1) && grep -q "point-de-collecte-python: journalisation" solo/mandats/brouillon.yaml'
+kill -INT "$SERVE_S"; wait "$SERVE_S" 2>/dev/null || true
+verifier "durcir : gouvernance quatre-yeux en une commande (seuil 2, recosigné)" \
+  '(cd solo && "$APLOMB" gouvernance quatre-yeux --membre second-regard --mandat mandats/essai.yaml > quatre.log 2>&1) && grep -q "^seuil: 2" solo/cles/confiance.yaml && grep -q "Quatre yeux actifs" solo/quatre.log'
+servir_solo
+verifier "quatre yeux : serve l'annonce" 'grep -q "gouvernance        : quatre yeux" solo/serve.log'
+verifier "quatre yeux : la même personne ne dégèle plus seule" \
+  '(cd solo && "$APLOMB" admin --compte solo --url "http://127.0.0.1:${T}01" gel --session s2 > /dev/null && "$APLOMB" admin --compte solo --url "http://127.0.0.1:${T}01" degel --session s2 | grep -q "second compte" && ! "$APLOMB" admin --compte solo --url "http://127.0.0.1:${T}01" degel --session s2 > /dev/null 2>&1 && "$APLOMB" admin --compte second-regard --url "http://127.0.0.1:${T}01" degel --session s2 | grep -q "dégel appliqué")'
+kill -INT "$SERVE_S"; wait "$SERVE_S" 2>/dev/null || true
 echo "--- Consommation"
 conso() { curl -s -b biscuits "http://127.0.0.1:${P}01/admin/consommation?heures=1" > conso.json; }
 lc() { python3 -c "import json; c=json.load(open('conso.json')); print($1)"; }

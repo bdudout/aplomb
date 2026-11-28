@@ -23,6 +23,29 @@ pub enum ModePoint {
 /// Préfixe de la règle signée d'une décision laissée passer en journalisation.
 pub const PREFIXE: &str = "journalisation:";
 
+/// Point de collecte connu d'Aplomb : nom (le `mode` de l'événement), description, et vrai
+/// si c'est Aplomb lui-même qui l'atteste (sinon, le nom est déclaré par le client).
+pub struct PointConnu {
+    pub nom: &'static str,
+    pub description: &'static str,
+    pub atteste: bool,
+}
+
+pub const POINTS_CONNUS: &[PointConnu] = &[
+    PointConnu { nom: "hook-claude-code", description: "Hook Claude Code : chaque outil de l'agent de code", atteste: false },
+    PointConnu { nom: "hook-codex", description: "Hook Codex : chaque outil de l'agent de code", atteste: false },
+    PointConnu { nom: "hook-cursor", description: "Hook Cursor : chaque outil de l'agent de code", atteste: false },
+    PointConnu { nom: "point-de-collecte-python", description: "Client Python des frameworks (LangChain, CrewAI…) : chaque outil", atteste: false },
+    PointConnu { nom: "passerelle", description: "Gate : toute connexion réseau sortante", atteste: true },
+    PointConnu { nom: "passerelle-mcp", description: "Passerelle MCP : chaque outil des serveurs MCP du mandat", atteste: true },
+    PointConnu { nom: "conteneur-isole", description: "Agent confiné dans un conteneur (niveau 3)", atteste: false },
+];
+
+/// Point connu, par son nom.
+pub fn point_connu(nom: &str) -> Option<&'static PointConnu> {
+    POINTS_CONNUS.iter().find(|p| p.nom == nom)
+}
+
 /// Mode d'un point (le `mode` de l'événement). Absent de la liste : filtrage.
 pub fn mode_du_point(points: &BTreeMap<String, ModePoint>, point: &str) -> ModePoint {
     points.get(point).copied().unwrap_or_default()

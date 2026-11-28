@@ -29,7 +29,7 @@ des bornes **survivent au redémarrage** de l'instance.
 | **Gels**, globaux et par session | Un gel posé sur une instance, par un opérateur, une borne ou un verdict de gel, s'applique à toutes **avant leur décision suivante**. Chaque décision relit les gels. |
 | **Compteurs des bornes** (refus, revues, envois, domaines, actions) | Une session répartie sur plusieurs instances est bornée comme si elle n'en voyait qu'une : 3 refus sur A et 3 sur B font 6 refus. L'affinité de session n'est plus nécessaire. |
 | **Dégels** | Un dégel approuvé sur une instance est propagé aux autres. Les compteurs de la session repartent de zéro partout. Chaque instance le note à son journal (`degel-propage`). |
-| **Demandes en attente** (dégel, réactivation) | Alice demande le dégel sur l'instance A, Bob l'approuve sur l'instance B. Les quatre yeux valent entre instances : Alice ne peut pas approuver sa demande sur B. |
+| **Demandes en attente** (dégel, réactivation, à quatre yeux) | Alice demande le dégel sur l'instance A, Bob l'approuve sur l'instance B. Les quatre yeux valent entre instances : Alice ne peut pas approuver sa demande sur B. En mode seul, il n'y a pas de demande : le dégel s'applique aussitôt, sur toutes les instances. |
 | **Nonces** des requêtes signées | Une requête d'administration ne se rejoue pas sur une autre instance. |
 
 Chaque décision et chaque opération d'administration passent dans une **transaction
@@ -118,7 +118,7 @@ la grappe), les agents sont donc **bloqués, pas libres**.
   30 jours est tenue pour abandonnée, ses compteurs sont effacés (à la mise à jour de
   présence, toutes les 10 s). Une session qui reprend après 30 jours d'inactivité
   repart donc de compteurs à zéro.
-- **Gels** : jamais purgés. Seul un dégel à quatre yeux les retire.
+- **Gels** : jamais purgés. Seul un dégel les retire (approuvé par un second compte en quatre yeux).
 - **Instances** : oubliées après 24 h sans signe de vie. **Nonces** : gardés deux
   fenêtres de signature.
 

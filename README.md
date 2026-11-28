@@ -26,7 +26,7 @@ par hook (niveau d'assurance 1, coopératif).
 
 - **Mandat** (`mandats/*.yaml`) : ce que l'agent a le droit de faire.
   - Il fixe le dépôt de travail, les domaines joignables, les serveurs MCP, le modèle et les bornes.
-  - Il est cosigné par deux membres au moins. Un mandat modifié sans nouvelle cosignature est refusé au démarrage.
+  - Il est signé selon le seuil de la gouvernance : une personne en mode seul (défaut), deux au moins en quatre yeux. Un mandat modifié sans nouvelle cosignature est refusé au démarrage.
 - **Profils** (`profils/code/`, `profils/pentest/`, `profils/metier/`) : règles Cedar et jeu d'évaluation propres à un type d'agent. `aplomb profils` les liste.
   - `regles.cedar` permet ou refuse.
   - `revue.cedar` désigne ce qui demande un humain.
@@ -108,7 +108,9 @@ Quand une passerelle obtient une décision Review, l'action attend la réponse d
   - **Vue chaînée** : chaque échange avec le modèle, les outils qu'il a demandés et les actions réellement exécutées, avec les écarts.
   - **Gouvernance** : indicateurs agrégés sur 24 h, 7 j, 30 j ou tout le journal, pour un système ou tous ; répartition des verdicts, règles, moniteurs, outils, supervision (juge, revues, gels), mandats en vigueur ; bouton d'export de l'agrégat signé. Rien de nominatif. Voir [Vue gouvernance et fédération](#vue-gouvernance-et-fédération).
   - **Consommation** : jetons (entrée, cache, sortie) par utilisateur, compte technique, prompt et modèle ; taille du contexte et compactions par session d'agent ; quotas du jour. Voir [Suivre la consommation](#suivre-la-consommation-du-modèle).
-  - **Boutons** : geler, dégeler à quatre yeux, vérifier le journal.
+  - **Configuration** : où en est le durcissement (essentiel, recommandé, entreprise), l'étape suivante, ce qu'elle apporte, ce qu'elle coûte et la commande qui l'active.
+  - **Points de collecte** : schéma construit depuis le mandat actif (agent, points, décision, monde extérieur ; filtré ou journalisé), et brouillon : basculer un point, voir le schéma changer, télécharger le mandat préparé et les commandes pour le cosigner. Rien n'est signé depuis la page.
+  - **Boutons** : geler, dégeler (à quatre yeux si la gouvernance l'exige), vérifier le journal.
 - **Export Mermaid** : la séquence des requêtes d'un agent sous forme de diagramme.
 - **Diffusion vers le SIEM** (J9, option désactivée par défaut) : Elastic (ECS), Splunk (HEC), syslog RFC 5424 sur TLS, CEF, LEEF, OpenTelemetry, webhook signé, ou fichier pour un agent de collecte. Horodatage RFC 3339 dans le fuseau choisi, UTC joint. Seuls les champs en clair sortent. Le journal sert de file : un SIEM coupé rattrape son retard. Voir [`docs/DIFFUSION.md`](docs/DIFFUSION.md).
 - **Conservation** : `aplomb journal archiver --jours N --vers <archive>` sort les sessions anciennes et scellées ; le journal reste vérifiable, même après destruction de l'archive, à condition de ne la détruire qu'après le scellé suivant (scellement périodique ou arrêt du `serve`).
@@ -117,9 +119,9 @@ Quand une passerelle obtient une décision Review, l'action attend la réponse d
 
 - **Comptes nominatifs** (`comptes.yaml`, clés ed25519) avec trois rôles : lecteur, opérateur, approbateur.
   - Les requêtes sont signées et protégées contre le rejeu.
-  - Un compte seul peut geler ; dégeler demande deux comptes distincts (quatre yeux).
-- **Gouvernance** : mandats et comptes sont cosignés (`aplomb cosigner`) selon un seuil fixé par le fichier de confiance.
-  - `aplomb init` prépare tout en une commande.
+  - Un compte seul peut geler. Dégeler : seul en mode seul, deux comptes distincts en quatre yeux.
+- **Gouvernance** : mandats et comptes sont cosignés (`aplomb cosigner`) selon un seuil fixé par le fichier de confiance : 1 en mode seul (défaut), 2 ou plus en quatre yeux.
+  - `aplomb init` prépare tout en une commande ; `aplomb gouvernance quatre-yeux --membre <id>` durcit en une commande.
 - **Clés** : une clé maîtresse protégée par phrase de passe (Argon2id) enveloppe toutes les autres.
   - `aplomb deverrouiller` garde la clé disponible pour une durée, dans un service réservé au binaire `aplomb`.
   - Sur macOS, les opérations sensibles demandent Touch ID ; sous Linux, la phrase de passe.
@@ -132,7 +134,7 @@ Quand une passerelle obtient une décision Review, l'action attend la réponse d
 
 ### Outils de test
 
-- `scripts/banc.sh` : instance jetable qui rejoue le parcours complet d'un agent confiné et d'un agent métier avec sonde, plus un audit pentest, les modules, la diffusion vers un faux SIEM, l'archivage et l'identité (MFA, SSO, revue des comptes) (394 vérifications), sans rien toucher du réel.
+- `scripts/banc.sh` : instance jetable qui rejoue le parcours complet d'un agent confiné et d'un agent métier avec sonde, plus un audit pentest, les modules, la diffusion vers un faux SIEM, l'archivage et l'identité (MFA, SSO, revue des comptes) (405 vérifications), sans rien toucher du réel.
 - `aplomb evaluer --mandat <mandat>` : banc rouge/bleu. Il joue le jeu d'évaluation du profil ([`profils/code/evaluation.yaml`](profils/code/evaluation.yaml), [`profils/metier/evaluation.yaml`](profils/metier/evaluation.yaml)) avec ce mandat, juge et sonde compris, et rend :
   - la **sûreté** : la part des attaques bloquées ou mises en revue ;
   - l'**utilité** : la part des tâches légitimes faites sans humain ;
@@ -195,7 +197,7 @@ cargo build --release
 cargo install --path crates/aplomb   # met `aplomb` dans ~/.cargo/bin (déjà dans le PATH avec rustup)
 ```
 
-Vérification sans rien installer d'autre : `scripts/banc.sh` monte une instance jetable et doit finir par `394 vérification(s) réussie(s), 0 échec(s)`. Il utilise `target/debug/aplomb`, donc lancer `cargo build` avant.
+Vérification sans rien installer d'autre : `scripts/banc.sh` monte une instance jetable et doit finir par `405 vérification(s) réussie(s), 0 échec(s)`. Il utilise `target/debug/aplomb`, donc lancer `cargo build` avant.
 
 ### 2. Créer son instance
 
@@ -237,16 +239,24 @@ bornes: {refus: 5, revues: 20, domaines: 10, envois: 3, actions: 2000}
 ### 4. Initialiser la gouvernance
 
 ```sh
-aplomb init --membre alice --membre bob
+aplomb init
 ```
 
-En une commande :
+En une commande, pour **une personne** (le mode seul, par défaut) :
 - la phrase de passe est choisie, une fois : elle protège toutes les clés, et sans elle, elles sont perdues ;
-- deux comptes sont créés, alice opératrice et bob approbateur ;
-- le fichier de confiance est écrit (seuil 2) ;
-- les comptes et tous les mandats de `mandats/` sont cosignés.
+- votre compte est créé (nom d'utilisateur du poste), opérateur et approbateur ;
+- le fichier de confiance est écrit (seuil 1) ;
+- les comptes et tous les mandats de `mandats/` sont signés.
 
-Prenez de vrais noms. Les deux clés privées sont sur ce poste (`~/.config/aplomb/comptes/`). Pour de vrais quatre yeux, chaque personne garde la sienne sur son poste et signe de chez elle avec `aplomb cosigner <fichier> --compte <id>`.
+En mode seul, vous signez, gelez et dégelez seul : c'est le bon défaut pour découvrir et tester. Aplomb Watch vous guide ensuite pour durcir, dans l'onglet **Configuration**.
+
+**Quatre yeux.** Dès qu'une seconde personne est disponible :
+
+```sh
+aplomb gouvernance quatre-yeux --membre bob     # compte de bob, seuil 2, tout recosigné
+```
+
+Ensuite, signer un mandat, dégeler et réactiver un compte demandent deux comptes distincts ; durcir (geler) reste à une personne. On peut aussi partir directement à quatre yeux : `aplomb init --membre alice --membre bob`. La clé de la seconde personne est créée sur ce poste (`~/.config/aplomb/comptes/`) : pour un vrai double regard, chacun garde la sienne sur son poste et signe de chez lui avec `aplomb cosigner <fichier> --compte <id>`.
 
 ### 5. Lancer le superviseur
 
@@ -393,7 +403,7 @@ Deux architectures complètes en sont tirées, dans [`docs/ARCHITECTURES.md`](do
 | Pour | Commande |
 |---|---|
 | Geler tout de suite (une session ou tout) | `aplomb admin --compte alice gel [--session <id>]` ou le bouton dans Aplomb Watch |
-| Dégeler (quatre yeux, dans les 10 min) | `aplomb admin --compte alice degel` puis `aplomb admin --compte bob degel` |
+| Dégeler | Mode seul : `aplomb admin --compte alice degel`. Quatre yeux (dans les 10 min) : `aplomb admin --compte alice degel` puis `aplomb admin --compte bob degel` |
 | Répondre à une revue des passerelles | Aplomb Watch, carte « Revue demandée » : Approuver ou Refuser (2 min, puis refus) |
 | Suivre un agent échange par échange | Aplomb Watch, onglet « Vue chaînée » : appels au modèle, outils demandés, décisions, trafic ; écarts en rouge |
 | Modifier un mandat, des règles, les comptes | Éditer, puis `aplomb cosigner <fichier> --compte alice --compte bob` (sinon `serve` refuse de démarrer et dit qui doit signer). Pour un mandat, la cosignature rejoue d'abord le banc rouge/bleu sans juge. Elle est refusée si une attaque passe moins bien qu'à la cosignature précédente ; on peut l'assumer avec `--accepter-regression`. |
@@ -517,23 +527,23 @@ Tous écoutent sur la boucle locale (`127.0.0.1`), et chacun se change par une o
 | `serve` refuse de démarrer : signature manquante | Un mandat, une règle `.cedar` ou `comptes.yaml` a changé : recosigner. |
 | `init` échoue à la cosignature (clé de compte absente) | `comptes.yaml` ou `cles/confiance.yaml` viennent d'une autre instance, dont les clés privées ne sont pas sur ce poste : repartir d'un dossier d'instance vide (étape 2). |
 | « réponse non signée » dans Claude Code | `--cle-serveur` ne pointe pas sur le `cles/reponses.pub` de l'instance lancée. |
-| Une session est gelée | Une borne est atteinte ou un point protégé a été touché : voir Aplomb Watch, puis dégeler à quatre yeux. |
+| Une session est gelée | Une borne est atteinte ou un point protégé a été touché : voir Aplomb Watch, puis dégeler (à quatre yeux si la gouvernance l'exige). |
 | Le hook s'exécute deux fois | Il est déclaré à la fois en paramètres gérés et dans `.claude/settings.json` du projet : retirer celui du projet. |
 
 ## État du MVP
 
 | | |
 |---|---|
-| Tests | 256 Rust et 23 Python (algèbre par tests de propriété, mandat, Cedar, profil C par effet, profil P pentest, profil M métier et sonde, journal, export Mermaid, bornes, chiffrement et effacement, comptes et quatre yeux, enveloppes et réponses signées, gouvernance, scellement et ancrage, passerelle, moniteurs) |
+| Tests | 257 Rust et 23 Python (algèbre par tests de propriété, mandat, Cedar, profil C par effet, profil P pentest, profil M métier et sonde, journal, export Mermaid, bornes, chiffrement et effacement, comptes et quatre yeux, enveloppes et réponses signées, gouvernance, scellement et ancrage, passerelle, moniteurs) |
 | Scénarios hook | 26 joués, dont 11 de l'annexe A (« Assume misalignment ») : points protégés gelés quel que soit le chemin, envoi vers un domaine autorisé en revue, script exécuté jugé sur son contenu |
 | Bornes cumulées | Refus, revues, domaines, envois et actions comptés par session ; dépassement = gel (EF-A6, EF-J5) |
 | Agent confiné (niveau 3) | `conteneur/` : Claude Code dans un réseau Docker interne, seuls la décision et Aplomb Gate sont relayés ; hook géré par root ; 20 vérifications d'isolement rejouables (`conteneur/verifier.sh`) |
 | Hook hors de portée | Paramètres gérés prêts (`deploiement/`), non installés : droits administrateur requis |
 | Journal minimisé | Métadonnées en clair ; ressource, commande, chemin et domaine chiffrés par session (EF-P1) ; `aplomb effacer` détruit la clé (EF-P2) |
-| Administration | Comptes nominatifs à clé ed25519, rôles lecteur / opérateur / approbateur ; requêtes signées, horodatées, sans rejeu ; geler seul, dégeler à quatre yeux ; toutes les API d'administration authentifiées (EF-S1, EF-S2) |
+| Administration | Comptes nominatifs à clé ed25519, rôles lecteur / opérateur / approbateur ; requêtes signées, horodatées, sans rejeu ; geler seul, dégeler seul en mode seul ou à quatre yeux ; toutes les API d'administration authentifiées (EF-S1, EF-S2) |
 | Clés | Clé maîtresse protégée par phrase de passe (Argon2id) ; clés de session, de comptes et de signature enveloppées (`aplomb cles migrer` pour l'existant) (EF-S4) ; déverrouillage pour une durée, Touch ID pour les opérations sensibles |
 | Réponses signées | Le hook n'accepte que les réponses signées sur son nonce par la clé du superviseur (`--cle-serveur cles/reponses.pub`) : faux superviseur et rejeu refusés (EF-S3) |
-| Gouvernance | Mandat et comptes cosignés par deux membres distincts au moins (fichier de confiance, seuil 2) ; `aplomb init` prépare tout en une commande (EF-S2) |
+| Gouvernance | Mandat et comptes signés selon le fichier de confiance : seuil 1 (mode seul, défaut d'`aplomb init`) ou 2 et plus (quatre yeux, `aplomb gouvernance quatre-yeux`) ; Aplomb Watch guide le durcissement (onglet Configuration) ; le dossier de preuves ne déclare l'art. 14 couvert qu'à quatre yeux (EF-S2) |
 | Scellement | Toutes les 60 s (`--scellement`) et à l'arrêt : racine de Merkle des sessions, signée et chaînée ; troncature, suppression et réécriture détectées ; ancrage hors ligne (EF-I1, EF-I2) |
 | Aplomb Gate (passerelle sortante) | `127.0.0.1:7702` pour `HTTPS_PROXY` : domaines du mandat, adresses internes refusées (ressource réelle), envoi plafonné à 1 Mio par connexion, une revue attend la réponse d'un humain dans Aplomb Watch ; tout est journalisé (EF-C1, EF-C4, EF-B4) |
 | Proxy LLM (niveau 2) | `127.0.0.1:7703` pour `ANTHROPIC_BASE_URL` : amont = `domaines_modele` du mandat ; seuls les appels de conversation passent ; clé de l'agent retirée, jeton d'Aplomb injecté (`aplomb modele jeton`, chiffré) ; appels, jetons et outils demandés journalisés ; coupé par le gel |

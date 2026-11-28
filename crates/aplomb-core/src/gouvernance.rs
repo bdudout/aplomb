@@ -1,10 +1,14 @@
-//! **Gouvernance à quatre yeux** (EF-S2) : aucun artefact de confiance (mandat, fichier de
-//! comptes) n'est accepté sur la seule signature d'une personne.
+//! **Gouvernance** (EF-S2) : seule, ou à quatre yeux.
 //!
-//! Le **fichier de confiance** fixe les clés publiques de gouvernance et un **seuil** (au
-//! moins 2). Un artefact porte une liste de signatures nominatives ; il n'est accepté que
-//! si au moins `seuil` membres **distincts** l'ont signé tel quel. Modifier l'artefact
-//! invalide toutes les signatures déjà posées.
+//! Le **fichier de confiance** fixe les clés publiques de gouvernance et un **seuil**. Un
+//! artefact (mandat, fichier de comptes) porte une liste de signatures nominatives ; il n'est
+//! accepté que si au moins `seuil` membres **distincts** l'ont signé tel quel. Modifier
+//! l'artefact invalide toutes les signatures déjà posées.
+//!
+//! - Seuil 1 (**mode seul**, le défaut d'une première installation) : une personne signe et
+//!   dégèle seule. Pour découvrir, tester, ou une petite équipe.
+//! - Seuil 2 ou plus (**quatre yeux**) : aucun assouplissement sur la seule parole d'une
+//!   personne ; le dégel et la réactivation demandent aussi un second compte.
 //!
 //! Le fichier de confiance est l'ancre : il se modifie hors bande (en déploiement, il
 //! appartient à root, comme le binaire et les paramètres gérés).
@@ -15,8 +19,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::mandat::cle_publique;
 
-/// Seuil minimal : en dessous, ce ne sont plus quatre yeux.
-pub const SEUIL_MIN: usize = 2;
+/// Seuil minimal : une personne (mode seul).
+pub const SEUIL_MIN: usize = 1;
+/// Seuil à partir duquel le double regard s'applique (signatures, dégel, réactivation).
+pub const SEUIL_QUATRE_YEUX: usize = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SignatureNommee {
@@ -74,6 +80,16 @@ impl Confiance {
         self.seuil
     }
 
+    /// Vrai si le double regard s'applique (seuil de 2 au moins).
+    pub fn quatre_yeux(&self) -> bool {
+        self.seuil >= SEUIL_QUATRE_YEUX
+    }
+
+    /// Identifiants des membres de la gouvernance.
+    pub fn membres(&self) -> Vec<String> {
+        self.membres.iter().map(|(id, _)| id.clone()).collect()
+    }
+
     /// Membres dont la signature sur ces octets est valide (sans doublon, ordre stable).
     pub fn signataires_valides(&self, octets: &[u8], signatures: &[SignatureNommee]) -> Vec<String> {
         let mut valides: Vec<String> = Vec::new();
@@ -99,7 +115,7 @@ impl Confiance {
             Ok(valides)
         } else {
             Err(format!(
-                "{}/{} signature(s) valide(s) ({}) : quatre yeux non atteints",
+                "{}/{} signature(s) valide(s) ({}) : seuil de la gouvernance non atteint",
                 valides.len(),
                 self.seuil,
                 if valides.is_empty() { "aucune".to_string() } else { valides.join(", ") }
@@ -122,10 +138,11 @@ mod tests {
     }
 
     #[test]
-    fn seuil_de_deux_au_moins() {
-        assert!(confiance(1).is_err());
+    fn seuil_entre_un_et_le_nombre_de_membres() {
+        assert!(confiance(0).is_err());
         assert!(confiance(4).is_err());
-        assert!(confiance(2).is_ok());
+        assert!(!confiance(1).unwrap().quatre_yeux());
+        assert!(confiance(2).unwrap().quatre_yeux());
     }
 
     #[test]

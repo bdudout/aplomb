@@ -27,7 +27,7 @@
 //!
 //! Limites : pas de mTLS (reporté au niveau 3, J3) ; HTTP en clair sur la boucle
 //! locale ; le fichier de comptes n'est pas encore signé.
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -63,7 +63,7 @@ pub struct Options {
     /// Mandat d'un type de sous-agent (répétable), cosigné et inclus dans le mandat (EF-B6).
     #[arg(long = "mandat-enfant")]
     mandats_enfants: Vec<PathBuf>,
-    /// Fichier de confiance : membres de la gouvernance et seuil (au moins 2).
+    /// Fichier de confiance : membres de la gouvernance et seuil (1 : mode seul ; 2 ou plus : quatre yeux).
     #[arg(long, default_value = crate::gouverner::CONFIANCE)]
     confiance: PathBuf,
     /// Passerelle réseau sortante (proxy HTTP pour `HTTPS_PROXY`), sur la boucle locale.
@@ -166,7 +166,13 @@ struct Interne {
     sso_attente: crate::identite::AttentesSso,
     /// État partagé entre instances (option `--etat-partage`).
     partage: Option<crate::etat_partage::Partage>,
+    /// Points de collecte vus depuis le démarrage : décisions, et revues ou refus laissés
+    /// passer par la journalisation (onglet « Points de collecte »).
+    points_vus: BTreeMap<String, (u64, u64)>,
 }
+
+/// Noms de points distincts retenus au plus (le nom vient du client).
+const POINTS_VUS_MAX: usize = 64;
 
 /// Compte auquel imputer un appel au modèle.
 pub(crate) struct Imputation {
@@ -222,6 +228,11 @@ pub(crate) struct Etat {
     canaux: Option<Arc<aplomb_core::approbation::ConfigCanaux>>,
     /// Panneaux déclarés, si panneaux.yaml existe.
     panneaux: Option<Arc<aplomb_core::panneaux::ConfigPanneaux>>,
+    /// Fichier du mandat servi, et ceux qui l'ont cosigné (onglet « Points de collecte »).
+    chemin_mandat: Arc<PathBuf>,
+    signataires_mandat: Arc<Vec<String>>,
+    /// Gouvernance : seuil, quatre yeux ou mode seul, membres (vue et panneau Configuration).
+    gouvernance: Arc<Value>,
 }
 
 impl Etat {
@@ -676,6 +687,11 @@ pub(crate) async fn juger_au_point(
     if let Some(v) = calcule {
         contenu["verdict_calcule"] = json!(v);
     }
+    if interne.points_vus.len() < POINTS_VUS_MAX || interne.points_vus.contains_key(&evt.mode) {
+        let vu = interne.points_vus.entry(evt.mode.clone()).or_default();
+        vu.0 += 1;
+        vu.1 += u64::from(calcule.is_some());
+    }
     if let Some(j) = trace_juge {
         contenu["juge"] = j;
     }
@@ -974,7 +990,7 @@ async fn etat_admin(State(etat): State<Etat>, entetes: HeaderMap) -> Response {
         "gel_global": gel_global, "sessions_gelees": sessions_gelees,
         "compteurs": {"allow": c[0], "review": c[1], "deny": c[2], "gel": c[3]},
         "compte": compte, "roles": roles, "degels_en_attente": demandes,
-        "etat_partage": partage,
+        "etat_partage": partage, "gouvernance": *etat.gouvernance,
     }))
     .into_response()
 }
@@ -1005,6 +1021,153 @@ struct ParamGouvernance {
 /// Vue gouvernance (J6) : indicateurs agrégés du journal, avec leurs taux ; avec `signer=1`,
 /// l'agrégat signé par l'instance, prêt à fédérer.
 /// Onglet « Modules » : ce qui est actif à chaque étape et comment ajouter le reste.
+/// Panneau « Configuration » : où en est le durcissement, et quoi faire ensuite. Tout part
+/// d'un défaut simple (une personne, filtrage partout) ; chaque option se lit ici avec son
+/// état, ce qu'elle apporte, ce qu'elle coûte et la commande qui l'active.
+async fn configuration_admin(State(etat): State<Etat>, entetes: HeaderMap) -> Response {
+    let journalises = {
+        let mut interne = etat.interne.lock().expect("verrou");
+        if compte_web(&mut interne, &entetes).is_none() {
+            return non_connecte();
+        }
+        aplomb_core::evaluation::points_en_journalisation(&interne.superviseur.mandat.mandat)
+    };
+    let modules = etat.modules_json();
+    let actif = |id: &str| {
+        modules["modules"].as_array().is_some_and(|v| v.iter().any(|m| m["id"].as_str().is_some_and(|x| x == id || x.starts_with(&format!("{id}:"))) && m["actif"] == json!(true)))
+    };
+    let g = &*etat.gouvernance;
+    let quatre = g["quatre_yeux"] == json!(true);
+    let fichier = etat.chemin_mandat.display().to_string();
+    let etapes = vec![
+        json!({"id": "points-filtres", "niveau": "essentiel", "titre": "Tous les points de collecte filtrés",
+            "actif": journalises.is_empty(),
+            "detail": if journalises.is_empty() { "Chaque point applique la décision.".to_string() } else { format!("En journalisation (non filtrés) : {}.", journalises.join(", ")) },
+            "apporte": "Un refus ou une revue arrête vraiment l'action.", "cout": "Aucun.",
+            "comment": "Onglet « Points de collecte » : repasser le point en filtrage, puis cosigner."}),
+        json!({"id": "quatre-yeux", "niveau": "recommandé", "titre": "Quatre yeux (double regard)", "actif": quatre,
+            "detail": if quatre { format!("Seuil {} : {}.", g["seuil"], g["membres"].as_array().map(|m| m.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()) } else { "Mode seul : une personne signe le mandat et dégèle.".to_string() },
+            "apporte": "Personne ne peut assouplir seul : signer un mandat, dégeler, réactiver un compte demandent deux comptes distincts.",
+            "cout": "Une seconde personne à chaque assouplissement (durcir reste à une personne).",
+            "comment": "aplomb gouvernance quatre-yeux --membre <id>, puis redémarrer serve."}),
+        json!({"id": "juge", "niveau": "recommandé", "titre": "Juge : écart à l'intention", "actif": actif("juge"),
+            "detail": "Un modèle relit les actions ambiguës au regard de l'intention du mandat ; il ne peut que durcir.",
+            "apporte": "Détecte ce que les règles ne voient pas (détournement, raisonnement trompeur).", "cout": "Un modèle local ; quelques secondes sur les actions ambiguës.",
+            "comment": format!("moniteurs: {{juge: {{api: openai, url: …, modele: …}}}} dans {fichier}, puis cosigner.")}),
+        json!({"id": "mfa", "niveau": "recommandé", "titre": "Second facteur (TOTP)", "actif": actif("mfa-totp"),
+            "detail": "Code d'une application d'authentification à la connexion, au dégel et à la réactivation.",
+            "apporte": "Une clé de compte volée ne suffit plus.", "cout": "Un code à chaque connexion à la vue.",
+            "comment": "identite: {mfa: {}} dans comptes.yaml, aplomb cosigner comptes.yaml --compte <id>, puis aplomb compte mfa --compte <id>."}),
+        json!({"id": "notification", "niveau": "recommandé", "titre": "Prévenir des revues (Slack, Teams, courriel…)", "actif": actif("canal") || actif("notification-revue"),
+            "detail": "Une revue en attente prévient quelqu'un, au lieu d'expirer en refus.",
+            "apporte": "Moins de refus par absence de réponse.", "cout": "Un canal à déclarer.",
+            "comment": "approbation.yaml (docs/APPROBATION.md)."}),
+        json!({"id": "revue-comptes", "niveau": "entreprise", "titre": "Revue des comptes", "actif": actif("revue-comptes"),
+            "detail": "Suspension des comptes inactifs, campagnes de revue cosignées.",
+            "apporte": "Pas de compte oublié qui garde ses droits.", "cout": "Une campagne de revue périodique.",
+            "comment": "identite: {revue: {inactivite_jours: 90}} dans comptes.yaml, puis cosigner."}),
+        json!({"id": "sso", "niveau": "entreprise", "titre": "Connexion par l'annuaire (SSO OpenID Connect)", "actif": actif("sso-oidc"),
+            "detail": "Les groupes de l'annuaire donnent les rôles.", "apporte": "Arrivées et départs gérés par l'annuaire.", "cout": "Un client OIDC à déclarer.",
+            "comment": "identite.sso dans comptes.yaml (docs/IDENTITE.md)."}),
+        json!({"id": "siem", "niveau": "entreprise", "titre": "Journal vers le SIEM", "actif": actif("siem"),
+            "detail": "Elastic, Splunk, syslog, CEF, LEEF, OTLP.", "apporte": "Corrélation avec le reste de la sécurité.", "cout": "Une destination à déclarer.",
+            "comment": "aplomb diffusion exemple > diffusion.yaml, puis serve --diffusion diffusion.yaml."}),
+        json!({"id": "etat-partage", "niveau": "entreprise", "titre": "Plusieurs instances (état partagé)", "actif": actif("etat-partage"),
+            "detail": "Gels, bornes et dégels communs à plusieurs instances.", "apporte": "Un gel posé quelque part s'applique partout.", "cout": "SQLite ou PostgreSQL.",
+            "comment": "aplomb serve --etat-partage etat.sqlite ou postgres://… (docs/ETAT-PARTAGE.md)."}),
+    ];
+    let faites = |n: &str| etapes.iter().filter(|e| e["niveau"] == n && e["actif"] == json!(true)).count();
+    let total = |n: &str| etapes.iter().filter(|e| e["niveau"] == n).count();
+    let suivante = etapes.iter().find(|e| e["actif"] != json!(true) && e["niveau"] != "entreprise").map(|e| e["id"].clone());
+    Json(json!({
+        "gouvernance": g,
+        "resume": {"essentiel": [faites("essentiel"), total("essentiel")], "recommandé": [faites("recommandé"), total("recommandé")], "entreprise": [faites("entreprise"), total("entreprise")]},
+        "suivante": suivante,
+        "etapes": etapes,
+    }))
+    .into_response()
+}
+
+/// Onglet « Points de collecte » : chaque point, son mode au mandat, ce qu'il a vu.
+async fn points_admin(State(etat): State<Etat>, entetes: HeaderMap) -> Response {
+    let mut interne = etat.interne.lock().expect("verrou");
+    if compte_web(&mut interne, &entetes).is_none() {
+        return non_connecte();
+    }
+    let m = &interne.superviseur.mandat.mandat;
+    let declares = &m.points_de_collecte;
+    let mut noms: Vec<String> = aplomb_core::points::POINTS_CONNUS.iter().map(|p| p.nom.to_string()).collect();
+    for n in declares.keys().chain(interne.points_vus.keys()) {
+        if !noms.contains(n) {
+            noms.push(n.clone());
+        }
+    }
+    let points: Vec<Value> = noms
+        .iter()
+        .map(|n| {
+            let connu = aplomb_core::points::point_connu(n);
+            let (decisions, laissees) = interne.points_vus.get(n).copied().unwrap_or_default();
+            json!({"nom": n, "mode": aplomb_core::points::mode_du_point(declares, n), "declare": declares.contains_key(n),
+                "description": connu.map_or("Point déclaré par un client", |p| p.description),
+                "atteste": connu.is_some_and(|p| p.atteste), "decisions": decisions, "laissees_passer": laissees})
+        })
+        .collect();
+    let protocole = m.moniteurs.as_ref().and_then(|x| x.protocole.as_ref()).map_or("surveillance".to_string(), |p| format!("{:?}", p.mode).to_lowercase());
+    Json(json!({
+        "mandat": {"id": m.id, "version": m.version, "fichier": etat.chemin_mandat.display().to_string(), "signataires": *etat.signataires_mandat},
+        "points": points,
+        "entree": {"nom": "proxy-llm", "description": "Proxy LLM : chaque échange avec le modèle (entrée)", "protocole": protocole},
+        "toujours": ["gel (opérateur, ou borne critique dépassée)", "adresses internes refusées par Gate", "plafond d'envoi de Gate", "outils MCP absents de tools/list"],
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct DemandeBrouillon {
+    points: BTreeMap<String, aplomb_core::points::ModePoint>,
+}
+
+/// Prépare le mandat modifié (non signé) et les commandes pour le faire cosigner : rien
+/// n'est écrit ni signé ici, la signature reste sur le poste des signataires.
+async fn brouillon_points(State(etat): State<Etat>, entetes: HeaderMap, Json(d): Json<DemandeBrouillon>) -> Response {
+    if entetes.get("x-aplomb").and_then(|v| v.to_str().ok()) != Some("1") {
+        return (StatusCode::FORBIDDEN, Json(json!({"erreur": "en-tête X-Aplomb manquant"}))).into_response();
+    }
+    let mut interne = etat.interne.lock().expect("verrou");
+    let Some(compte) = compte_web(&mut interne, &entetes) else { return non_connecte() };
+    use aplomb_core::points::ModePoint;
+    // Seules les journalisations sont écrites : filtrage est le défaut.
+    let nouveaux: BTreeMap<String, ModePoint> = d.points.into_iter().filter(|(_, m)| *m == ModePoint::Journalisation).collect();
+    if let Some(e) = aplomb_core::points::points_invalides(&nouveaux) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"erreur": e}))).into_response();
+    }
+    let mut m = interne.superviseur.mandat.mandat.clone();
+    let avant = aplomb_core::evaluation::points_en_journalisation(&m);
+    m.points_de_collecte = nouveaux;
+    let apres = aplomb_core::evaluation::points_en_journalisation(&m);
+    let assouplit: Vec<&String> = apres.iter().filter(|p| !avant.contains(p)).collect();
+    let durcit: Vec<&String> = avant.iter().filter(|p| !apres.contains(p)).collect();
+    m.signature = None;
+    m.signatures.clear();
+    let yaml = match serde_yaml::to_string(&m) {
+        Ok(y) => y,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"erreur": e.to_string()}))).into_response(),
+    };
+    let fichier = etat.chemin_mandat.display().to_string();
+    let mut signataires: Vec<String> = etat.signataires_mandat.to_vec();
+    if signataires.is_empty() {
+        signataires.push(compte);
+    }
+    let comptes: String = signataires.iter().map(|s| format!(" --compte {s}")).collect();
+    let option = if assouplit.is_empty() { "" } else { " --accepter-regression" };
+    let commandes = vec![
+        format!("# 1. Remplacer {fichier} par le mandat téléchargé"),
+        format!("aplomb cosigner {fichier}{comptes}{option}"),
+        format!("# 2. Redémarrer : aplomb serve --mandat {fichier} …"),
+    ];
+    Json(json!({"yaml": yaml, "assouplit": assouplit, "durcit": durcit, "commandes": commandes, "change": !assouplit.is_empty() || !durcit.is_empty()})).into_response()
+}
+
 async fn modules_admin(State(etat): State<Etat>, entetes: HeaderMap) -> Response {
     if compte_web(&mut etat.interne.lock().expect("verrou"), &entetes).is_none() {
         return non_connecte();
@@ -1222,7 +1385,7 @@ fn appliquer(etat: &Etat, interne: &mut Interne, issue: &Issue, compte: &str, se
         }
         Issue::Degel { demandeur, approbateur } => {
             interne.superviseur.degeler(session);
-            json!({"action": "degel", "session": session, "demandeur": demandeur, "approbateur": approbateur})
+            json!({"action": "degel", "session": session, "demandeur": demandeur, "approbateur": approbateur, "quatre_yeux": demandeur != approbateur})
         }
         Issue::ReactivationEnAttente => json!({"action": "demande-reactivation", "compte": compte}),
         Issue::Reactivation { cible, demandeur, approbateur } => {
@@ -1604,8 +1767,13 @@ fn cle_reponses(chemin: &std::path::Path, confiance: &std::path::Path) -> Result
 
 pub fn lancer(opts: Options) -> Result<(), String> {
     let confiance = aplomb_core::gouvernance::Confiance::depuis_yaml(&std::fs::read_to_string(&opts.confiance).map_err(
-        |e| format!("{} : {e} — première installation : aplomb init --membre <id> --membre <id>", opts.confiance.display()),
+        |e| format!("{} : {e} — première installation : aplomb init (seul ; --membre <id> --membre <id> pour quatre yeux)", opts.confiance.display()),
     )?)?;
+    let mode_gouvernance = if confiance.quatre_yeux() {
+        format!("quatre yeux (seuil {}) : signer, dégeler et réactiver demandent deux comptes distincts", confiance.seuil())
+    } else {
+        "mode seul (seuil 1) : une personne signe et dégèle ; durcir : aplomb gouvernance quatre-yeux --membre <id>".to_string()
+    };
     let (mandat, signataires_mandat) = aplomb_core::mandat::charger_cosigne(&opts.mandat, &confiance).map_err(|e| {
         let e = e.to_string();
         let m = opts.mandat.display();
@@ -1709,6 +1877,7 @@ pub fn lancer(opts: Options) -> Result<(), String> {
             activite,
             sso_attente: Default::default(),
             partage,
+            points_vus: BTreeMap::new(),
         })),
         diffusion,
         signataire: Arc::new(signataire),
@@ -1720,6 +1889,10 @@ pub fn lancer(opts: Options) -> Result<(), String> {
         sso: config_identite.sso.clone().map(Arc::new),
         canaux: config_canaux.clone().map(Arc::new),
         panneaux: config_panneaux.clone().map(Arc::new),
+        chemin_mandat: Arc::new(opts.mandat.clone()),
+        gouvernance: Arc::new(json!({"seuil": confiance.seuil(), "quatre_yeux": confiance.quatre_yeux(), "membres": confiance.membres(),
+            "fichier": opts.confiance.display().to_string()})),
+        signataires_mandat: Arc::new(signataires_mandat.clone()),
     };
     for (compte, derniere) in &suspensions {
         etat.journaliser_alerte(json!({"action": "compte-suspendu", "compte": compte, "derniere_activite": derniere, "cause": "inactivité"}));
@@ -1751,6 +1924,9 @@ pub fn lancer(opts: Options) -> Result<(), String> {
         .route("/admin/consommation", get(consommation_admin))
         .route("/admin/gouvernance", get(gouvernance))
         .route("/admin/modules", get(modules_admin))
+        .route("/admin/points", get(points_admin))
+        .route("/admin/configuration", get(configuration_admin))
+        .route("/admin/points/brouillon", post(brouillon_points))
         .route("/admin/diffusion", get(diffusion_admin))
         .route("/admin/panneaux", get(panneaux_admin))
         .layer(axum::middleware::map_response(entetes_securite))
@@ -1806,6 +1982,7 @@ pub fn lancer(opts: Options) -> Result<(), String> {
         let proxy = crate::modele::routeur(etat_scellement.clone(), crate::modele::Reglages { agent, amont, jeton, protocole: reglages_protocole });
         tokio::spawn(async move { axum::serve(l_llm, proxy).await });
         eprintln!("Aplomb — mandat {id}, cosigné par {}", signataires_mandat.join(" et "));
+        eprintln!("  gouvernance        : {mode_gouvernance}");
         eprintln!("  profil             : {profil} — déploiement {deploiement}");
         for ligne in &resume_profil {
             eprintln!("                       {ligne}");

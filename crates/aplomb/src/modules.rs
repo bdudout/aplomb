@@ -61,9 +61,9 @@ pub fn modules_instance(i: &Instance) -> Vec<Module> {
             "approbation: {delai_s: 300} dans le mandat",
         ),
         m("watch-gouvernance", Etape::Visualisation, Facon::Integre, "onglets Flux, Vue chaînée, Consommation, Gouvernance, Modules", true, "toujours actif"),
-        m("comptes-quatre-yeux", Etape::Identite, Facon::Integre, "comptes cosignés, rôles, quatre yeux, Touch ID pour la clé", true, "aplomb compte …"),
+        m("comptes-quatre-yeux", Etape::Identite, Facon::Integre, "comptes cosignés, rôles, quatre yeux en option, Touch ID pour la clé", true, "aplomb compte …"),
     ];
-    // État partagé (étape 5) : gels communs à plusieurs instances ; dégel toujours à quatre yeux.
+    // État partagé (étape 5) : gels communs à plusieurs instances ; dégel à quatre yeux si la gouvernance l'exige.
     v.push(m(
         "etat-partage",
         Etape::Decision,
@@ -86,7 +86,7 @@ pub fn modules_instance(i: &Instance) -> Vec<Module> {
         "revue-comptes",
         Etape::Identite,
         Facon::Integre,
-        &identite.revue.as_ref().map(|r| format!("suspension après {} j d'inactivité, réactivation à quatre yeux", r.inactivite_jours)).unwrap_or_else(|| "suspension des comptes inactifs, campagnes de revue cosignées".into()),
+        &identite.revue.as_ref().map(|r| format!("suspension après {} j d'inactivité, réactivation par un autre compte (deux en quatre yeux)", r.inactivite_jours)).unwrap_or_else(|| "suspension des comptes inactifs, campagnes de revue cosignées".into()),
         identite.revue.is_some(),
         "identite: {revue: {inactivite_jours: 90}} dans comptes.yaml",
     ));

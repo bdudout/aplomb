@@ -119,10 +119,12 @@ enum Commande {
         #[arg(long, default_value = "claude-code", value_parser = ["claude-code", "codex", "cursor"])]
         agent: String,
     },
-    /// Prépare tout en une commande : deux comptes, la confiance, les cosignatures.
+    /// Prépare tout en une commande : comptes, confiance, cosignatures. Seul par défaut ;
+    /// quatre yeux avec deux --membre (ou plus tard : gouvernance quatre-yeux).
     Init {
-        /// Les deux personnes de la gouvernance (répéter : --membre alice --membre bob).
-        #[arg(long = "membre", required = true)]
+        /// Personnes de la gouvernance (défaut : l'utilisateur du poste, mode seul). Deux ou
+        /// plus : quatre yeux (--membre alice --membre bob).
+        #[arg(long = "membre")]
         membres: Vec<String>,
         /// Mandats à cosigner (défaut : tous ceux de mandats/).
         #[arg(long = "mandat")]
@@ -146,7 +148,7 @@ enum Commande {
         #[arg(long)]
         secondes: u64,
     },
-    /// Ajoute sa signature à un mandat ou au fichier de comptes (deux membres requis).
+    /// Ajoute sa signature à un mandat ou au fichier de comptes (autant de membres que le seuil de la gouvernance).
     /// `--compte` se répète quand plusieurs clés sont sur ce poste : une seule phrase.
     Cosigner {
         fichier: PathBuf,
@@ -438,6 +440,20 @@ enum CommandePreuves {
 
 #[derive(Subcommand)]
 enum CommandeGouvernance {
+    /// Durcir : passer du mode seul aux quatre yeux (compte de la seconde personne, seuil 2,
+    /// comptes et mandats recosignés). Redémarrer serve ensuite.
+    QuatreYeux {
+        /// La seconde personne (compte approbateur créé s'il n'existe pas).
+        #[arg(long)]
+        membre: String,
+        /// Mandats à recosigner (défaut : tous ceux de mandats/).
+        #[arg(long = "mandat")]
+        mandats: Vec<PathBuf>,
+        #[arg(long, default_value = "comptes.yaml")]
+        comptes: PathBuf,
+        #[arg(long, default_value = gouverner::CONFIANCE)]
+        confiance: PathBuf,
+    },
     /// Indicateurs agrégés du journal : décisions, règles, moniteurs, juge, revues, intégrité.
     /// Lit les métadonnées seules (aucune clé de session) ; rien de nominatif.
     Indicateurs {
@@ -589,7 +605,7 @@ enum OperationAdmin {
         #[arg(long)]
         session: Option<String>,
     },
-    /// Demande ou approuve un dégel (deux comptes distincts requis).
+    /// Dégèle (mode seul), ou demande et approuve un dégel (quatre yeux : deux comptes distincts).
     Degel {
         #[arg(long)]
         session: Option<String>,
@@ -597,7 +613,7 @@ enum OperationAdmin {
         #[arg(long)]
         code: Option<String>,
     },
-    /// Demande ou approuve la réactivation d'un compte suspendu (deux autres comptes).
+    /// Demande ou approuve la réactivation d'un compte suspendu (un autre compte ; deux en quatre yeux).
     Reactiver {
         #[arg(long)]
         cible: String,
@@ -709,6 +725,10 @@ fn main() -> ExitCode {
         }
         Commande::Preuves { commande: CommandePreuves::Verifier { dossier, cle_pub } } => preuves::verifier(&dossier, cle_pub.as_deref()),
         Commande::Gouvernance { commande } => match commande {
+            CommandeGouvernance::QuatreYeux { membre, mandats, comptes, confiance } => {
+                let mandats = if mandats.is_empty() { mandats_par_defaut() } else { mandats };
+                gouverner::passer_quatre_yeux(&membre, &comptes, &mandats, &confiance)
+            }
             CommandeGouvernance::Indicateurs { journal, heures, systeme, seuil_k, signer, cle, instance, sortie } => {
                 vue_gouvernance::indicateurs(vue_gouvernance::OptionsIndicateurs { journal, heures, systeme, seuil_k, signer, cle, instance, sortie })
             }
