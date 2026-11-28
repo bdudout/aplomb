@@ -176,6 +176,10 @@ class FauxServeur:
                 verdict = {"bizarre": "peut-etre"}.get(outil, outil if outil in ac.VERDICTS else "allow")
                 regle = f"regle-{verdict}"
                 reponse = {"verdict": verdict, "regle": regle, "motif": f"motif {verdict}", "seq": 7}
+                if outil in ("journalise", "faux-journalise"):
+                    # Point en journalisation : le serveur laisse passer et le signe dans la règle.
+                    regle = "journalisation:regle-deny" if outil == "journalise" else "regle-allow"
+                    reponse.update(regle=regle, verdict_calcule="deny")
                 cle = AUTRE_SECRET if outil == "usurpe" else serveur.secret
                 if cle is not None and corps.get("nonce"):
                     msg = ac.message_signe(corps["nonce"], corps["session"], verdict, regle)
@@ -255,6 +259,12 @@ class TestSortie(unittest.TestCase):
                 self.a.dans_fil(mauvais)
             with self.assertRaises(ac.ErreurConfiguration):
                 self.a.sous_agent(mauvais)
+
+    def test_point_en_journalisation(self):
+        d = self.a.controler("journalise", {})
+        self.assertEqual((d["verdict"], d["regle"], d["verdict_calcule"]), ("allow", "journalisation:regle-deny", "deny"))
+        # Sans le préfixe signé, le champ n'est pas repris.
+        self.assertNotIn("verdict_calcule", self.a.controler("faux-journalise", {}))
 
     def test_deny_gel_review_levent(self):
         for verdict in ("deny", "gel", "review"):

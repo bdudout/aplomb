@@ -48,6 +48,7 @@ fn mandat() -> Mandat {
         approbation: None,
         profil_declaratif: None,
         signature: None,
+        points_de_collecte: Default::default(),
         signatures: Vec::new(),
     }
 }

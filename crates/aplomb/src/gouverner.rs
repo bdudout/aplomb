@@ -85,6 +85,13 @@ pub fn cosigner(fichier: &Path, compte: &str, cle: Option<&Path>, confiance: &Pa
         let mut m: Mandat = serde_yaml::from_value(valeur).map_err(|e| e.to_string())?;
         // Non-régression avant de signer (EF-H4) : le jeu du profil, sans juge.
         let evaluation = crate::evaluer::controler_avant_cosignature(fichier, accepter_regression)?;
+        let journalises = aplomb_core::evaluation::points_en_journalisation(&m);
+        if !journalises.is_empty() {
+            println!(
+                "attention : point(s) de collecte en journalisation, leurs actions passent même refusées, seul le gel les arrête : {}",
+                journalises.join(", ")
+            );
+        }
         let dossier = fichier.parent().unwrap_or(Path::new("."));
         if actualiser_empreintes(&mut m, dossier)? {
             println!("règles modifiées depuis la dernière signature : les signatures précédentes sont retirées");

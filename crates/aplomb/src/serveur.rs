@@ -493,6 +493,7 @@ impl Etat {
             "mandat": m.mandat.id, "version": m.mandat.version, "empreinte_mandat": m.empreinte,
             "profil": m.mandat.profil, "agent": evt.agent, "mode": evt.mode,
             "niveau_assurance": niveau_assurance(&evt.mode),
+            "mode_point": aplomb_core::points::mode_du_point(&m.mandat.points_de_collecte, &evt.mode),
             "deploiement": aplomb_core::moniteurs::profil_deploiement(m.mandat.moniteurs.as_ref()),
         });
         // Modules actifs du chemin de décision et leur empreinte (EF-M3, EF-G3).
@@ -626,6 +627,15 @@ pub(crate) async fn consulter_externes(etat: &Etat, evt: &EvenementOutil) -> (Ve
 /// Juge un événement et journalise la décision (journal d'abord : une décision non
 /// journalisée n'est jamais rendue). Chemin unique du hook et des passerelles.
 pub(crate) async fn juger(etat: &Etat, evt: &EvenementOutil) -> Result<(aplomb_core::decision::DecisionFinale, u64), String> {
+    juger_au_point(etat, evt).await.map(|(d, seq, _)| (d, seq))
+}
+
+/// Comme [`juger`], avec le mode du point de collecte appliqué : rend aussi le verdict
+/// calculé quand le point, en journalisation, a laissé passer une revue ou un refus.
+pub(crate) async fn juger_au_point(
+    etat: &Etat,
+    evt: &EvenementOutil,
+) -> Result<(aplomb_core::decision::DecisionFinale, u64, Option<aplomb_core::decision::Verdict>), String> {
     // Ce que le proxy LLM a vu de la réponse qui a demandé cette action : raisonnement, avis
     // déjà rendus (EF-E2, EF-E3). Un script exécuté n'était pas connu du proxy : le juge
     // le voit alors ici.
@@ -652,11 +662,20 @@ pub(crate) async fn juger(etat: &Etat, evt: &EvenementOutil) -> Result<(aplomb_c
     // décision, les bornes comptent pour toutes ; stockage illisible : pas de décision,
     // donc un refus.
     let (action, d) = etat.sous_decision(&mut interne, &evt.session, |s| s.decider_avec(evt, externes)).map_err(|e| format!("{e} : refus"))?;
+    // Mode du point (mandat cosigné) : en journalisation, l'action passe, sauf gel.
+    let mode = aplomb_core::points::mode_du_point(&interne.superviseur.mandat.mandat.points_de_collecte, &evt.mode);
+    let (d, calcule) = aplomb_core::points::appliquer(d, mode);
     let mut contenu = json!({
         "outil": evt.outil, "verbe": action.verbe, "ressource": action.ressource,
         "contexte": action.contexte, "verdict": d.verdict, "regle": d.politique.regle,
         "motif": d.motif, "durci": d.durci, "avis": d.avis, "appel": evt.appel,
     });
+    if mode == aplomb_core::points::ModePoint::Journalisation {
+        contenu["point"] = json!(mode);
+    }
+    if let Some(v) = calcule {
+        contenu["verdict_calcule"] = json!(v);
+    }
     if let Some(j) = trace_juge {
         contenu["juge"] = j;
     }
@@ -698,7 +717,7 @@ pub(crate) async fn juger(etat: &Etat, evt: &EvenementOutil) -> Result<(aplomb_c
     interne.compteurs[d.verdict as usize] += 1;
     let evenement = json!({"type": "decision", "horodatage": t, "session": evt.session, "seq": entree.seq, "detail": contenu});
     etat.publier(&mut interne, evenement);
-    Ok((d, entree.seq))
+    Ok((d, entree.seq, calcule))
 }
 
 /// Journalise ce qui s'est passé après une action (minimisé comme les décisions).
@@ -826,11 +845,14 @@ async fn decider(State(etat): State<Etat>, Json(evt): Json<EvenementOutil>) -> i
     if let Some(m) = aplomb_core::action::etiquettes_invalides(&evt) {
         return erreur(StatusCode::BAD_REQUEST, m);
     }
-    let (d, seq) = match juger(&etat, &evt).await {
+    let (d, seq, calcule) = match juger_au_point(&etat, &evt).await {
         Ok(r) => r,
         Err(e) => return erreur(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     let mut reponse = json!({"verdict": d.verdict, "regle": d.politique.regle, "motif": d.motif, "seq": seq});
+    if let Some(v) = calcule {
+        reponse["verdict_calcule"] = json!(v);
+    }
     if let Some(nonce) = &evt.nonce {
         let verdict = serde_json::to_value(d.verdict).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
         reponse["signature"] = json!(aplomb_core::reponse::signer(&etat.signataire, nonce, &evt.session, &verdict, &d.politique.regle));

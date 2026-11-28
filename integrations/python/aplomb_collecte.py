@@ -239,7 +239,8 @@ class Aplomb:
     # ------------------------------------------------------------------ sortie : avant
 
     def decider(self, outil: str, entree: Any = None, appel: Optional[str] = None) -> Dict[str, Any]:
-        """Demande la décision et la rend ({verdict, regle, motif, seq}). Toute anomalie
+        """Demande la décision et la rend ({verdict, regle, motif, seq}, plus
+        `verdict_calcule` si le point est en journalisation dans le mandat). Toute anomalie
         devient un refus (verdict « deny ») ; ne lève jamais. Préférer `controler`."""
 
         def refus(motif: str) -> Dict[str, Any]:
@@ -285,7 +286,12 @@ class Aplomb:
         if verdict not in VERDICTS:
             return refus(f"verdict inconnu « {verdict} »")
         seq = reponse.get("seq")
-        return {"verdict": verdict, "regle": regle, "motif": champ("motif"), "seq": seq if isinstance(seq, int) else None}
+        d = {"verdict": verdict, "regle": regle, "motif": champ("motif"), "seq": seq if isinstance(seq, int) else None}
+        # Point en journalisation (mandat) : l'action passe, la règle signée le dit ; on rend
+        # aussi ce que le filtrage aurait fait.
+        if regle.startswith("journalisation:") and champ("verdict_calcule") in VERDICTS:
+            d["verdict_calcule"] = champ("verdict_calcule")
+        return d
 
     def controler(self, outil: str, entree: Any = None, appel: Optional[str] = None) -> Dict[str, Any]:
         """Point de collecte SORTIE, avant l'outil : rend la décision si elle est `allow`,

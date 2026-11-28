@@ -260,6 +260,57 @@ autre = aplomb.dans_fil("client-martin")               # même session, autre fi
 - Dans le journal (JSONL), chaque décision, observation et revue porte `fil` et
   `delegation` (`type_agent`, `id`, `parent`, `mandat_enfant`).
 
+## Filtrage ou journalisation, point par point
+
+Chaque point de collecte a un mode, choisi dans le mandat cosigné :
+
+- **filtrage**, le mode par défaut : la décision s'applique. Un refus bloque l'action, une
+  revue attend un humain.
+- **journalisation** : Aplomb calcule la même décision et la journalise en entier. Mais
+  l'action passe, sans attendre de revue. Ce mode sert à observer un nouvel agent ou un
+  nouveau point avant de le filtrer, ou à surveiller un point jugé peu risqué.
+
+```yaml
+points_de_collecte:
+  point-de-collecte-python: journalisation   # client Python : on observe d'abord
+  passerelle-mcp: filtrage                   # outils MCP : filtrés (c'est le défaut)
+```
+
+Le nom d'un point est le `mode` de l'événement :
+
+| Point | Nom |
+|---|---|
+| Client Python (`aplomb_collecte.py`) | `point-de-collecte-python`, ou la valeur de `mode=` |
+| Hooks d'agents de code | `hook-claude-code`, `hook-codex`, `hook-cursor` |
+| Gate, réseau sortant | `passerelle` |
+| Passerelle MCP | `passerelle-mcp` |
+
+Un point absent de la liste, ou un nom inconnu, est **filtré**.
+
+**Règles :**
+- **Passer un point en journalisation assouplit le contrôle.** C'est donc une modification
+  du mandat, cosignée à quatre yeux comme toutes les autres. Revenir au filtrage passe aussi
+  par le mandat. En urgence, une seule personne peut geler la session ou tout Aplomb.
+- **Le gel s'applique toujours**, même en journalisation : gel posé par un opérateur, ou gel
+  calculé (par exemple une borne critique dépassée).
+- Les protections qui ne viennent pas de la décision restent actives. Par exemple : le
+  refus des adresses internes et le plafond d'envoi de Gate, ou les outils MCP absents de
+  `tools/list`.
+- **Le journal dit les deux verdicts.** `verdict` est ce qui s'est passé (`allow`).
+  `verdict_calcule` est ce que le filtrage aurait fait (`review`, `deny`). `point` vaut
+  `journalisation`. La règle signée dans la réponse commence par `journalisation:`. Le
+  client ne peut donc pas présenter ce passage comme une autorisation ordinaire.
+- Les bornes comptent les actions comme en filtrage. Une borne critique dépassée gèle donc
+  la session, même en journalisation.
+- L'ouverture de session note le mode du point (`mode_point`). Le diagramme Mermaid
+  affiche « autorisé (journalisation : aurait été DENY) ».
+
+**Limite :** le nom du point (`mode`) est déclaré par le client, sauf pour Gate et la
+passerelle MCP, qui sont des points d'Aplomb lui-même. Un processus qui joint l'API de
+décision peut se déclarer `point-de-collecte-python`. Mettre ce point en journalisation
+revient donc à ne plus filtrer **aucun** client de l'API qui s'en réclame. Le mandat ne doit
+l'accepter qu'en connaissance de cause, et pour une durée limitée.
+
 ## Ce que le point de collecte garantit, et ce qu'il ne garantit pas
 
 **Garanti, pour chaque outil qui passe par `controler` ou le décorateur :**
@@ -327,6 +378,8 @@ action qui demande un humain :
 | `pour_langchain(outils)` | outils LangChain enveloppés |
 | `url_llm(api)`, `configurer_llm(api, cle_agent)` | `base_url` du proxy :7703, `api_key`, en-tête `x-aplomb-session-id` |
 | `ActionRefusee` | `.verdict`, `.regle`, `.motif`, `.seq` |
+| `mode=` du client | nom du point de collecte (défaut `point-de-collecte-python`) ; le mandat dit s'il est filtré ou journalisé |
+| `verdict_calcule` | dans la décision rendue, si le point est en journalisation : ce que le filtrage aurait fait |
 
 `cle_agent` : la clé du compte technique de l'agent (`aplomb agent nouveau`), exigée par
 le proxy LLM dès qu'un compte d'agent existe ; elle sert à imputer la consommation, et le

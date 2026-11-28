@@ -358,6 +358,32 @@ cp mandats/banc.evaluation.json mandats/elargi.evaluation.json
 verifier "élargissement : cosignature refusée" \
   '! "$APLOMB" cosigner mandats/elargi.yaml --compte alice > cosigner-elargi.log 2>&1 && grep -q "cosignature refusée" cosigner-elargi.log'
 verifier "élargissement assumé : --accepter-regression" '"$APLOMB" cosigner mandats/elargi.yaml --compte alice --accepter-regression > /dev/null 2>&1'
+echo "--- Filtrage ou journalisation, point par point (mandat)"
+R=176   # ports 17600 (décision) à 17607 : instance au point en journalisation
+sed 's/^id: banc$/id: journal/' mandats/banc.yaml > mandats/journal.yaml
+printf 'points_de_collecte:\n  point-banc-journal: journalisation\n' >> mandats/journal.yaml
+cp mandats/banc.evaluation.json mandats/journal.evaluation.json
+verifier "journalisation : cosignature refusée sans --accepter-regression" \
+  '! "$APLOMB" cosigner mandats/journal.yaml --compte alice > cosigner-journal.log 2>&1 && grep -q "« point-banc-journal » passé en journalisation" cosigner-journal.log'
+verifier "journalisation assumée : cosignée à quatre yeux, assouplissement signalé" \
+  '"$APLOMB" cosigner mandats/journal.yaml --compte alice --compte bob --accepter-regression > cosigner-journal.log 2>&1 && grep -q "attention : point(s) de collecte en journalisation.*point-banc-journal" cosigner-journal.log'
+"$APLOMB" serve --mandat mandats/journal.yaml --ecoute-decision "127.0.0.1:${R}00" --ecoute-admin "127.0.0.1:${R}01" \
+  --ecoute-passerelle "127.0.0.1:${R}02" --ecoute-llm "127.0.0.1:${R}03" --ecoute-mcp "127.0.0.1:${R}05" --ecoute-reporting "127.0.0.1:${R}07" \
+  --journal journal-journal --coffre coffre-journal > serve-journal.log 2>&1 &
+SERVE_J=$!; PIDS="$PIDS $SERVE_J"
+for _ in $(seq 300); do curl -s -o /dev/null "http://127.0.0.1:${R}01/" && break; sleep 0.1; done
+JPY='import sys;sys.path.insert(0,sys.argv[3]);import aplomb_collecte as ac,test_aplomb_collecte as t;ac._charger_verificateur=t.verificateur_de_test'
+verifier "journalisation : refus calculé, action passée, règle signée « journalisation: »" \
+  'python3 -I -W ignore -c "$JPY;d=ac.Aplomb(url=sys.argv[1],cle_serveur=sys.argv[2],agent=\"agent-inconnu\",mode=\"point-banc-journal\",session=\"banc-journal\").controler(\"Read\",{\"file_path\":\"x\"});assert d[\"verdict\"]==\"allow\" and d[\"regle\"].startswith(\"journalisation:\") and d[\"verdict_calcule\"]==\"deny\",d" "http://127.0.0.1:${R}00" cles/reponses.pub "$PYC"'
+verifier "point non déclaré dans le mandat : toujours filtré" \
+  'python3 -I -W ignore -c "$JPY;d=ac.Aplomb(url=sys.argv[1],cle_serveur=sys.argv[2],agent=\"agent-inconnu\",session=\"banc-filtre\").decider(\"Read\",{\"file_path\":\"x\"});assert d[\"verdict\"]==\"deny\" and \"verdict_calcule\" not in d,d" "http://127.0.0.1:${R}00" cles/reponses.pub "$PYC"'
+verifier "journal : verdict calculé, point et mode du point notés" \
+  'grep -q "\"verdict_calcule\":\"deny\"" journal-journal/banc-journal-*.jsonl && grep -q "\"point\":\"journalisation\"" journal-journal/banc-journal-*.jsonl && grep -q "\"mode_point\":\"journalisation\"" journal-journal/banc-journal-*.jsonl && grep -q "\"mode_point\":\"filtrage\"" journal-journal/banc-filtre-*.jsonl'
+verifier "aplomb mermaid : « aurait été DENY »" \
+  '"$APLOMB" mermaid --journal journal-journal --session banc-journal | grep -q "autorisé (journalisation : aurait été DENY"'
+verifier "journalisation : le gel s'applique toujours" \
+  '"$APLOMB" admin --compte alice --url "http://127.0.0.1:${R}01" gel --session banc-journal | grep -q "gel appliqué" && python3 -I -W ignore -c "$JPY;d=ac.Aplomb(url=sys.argv[1],cle_serveur=sys.argv[2],agent=\"agent-inconnu\",mode=\"point-banc-journal\",session=\"banc-journal\").decider(\"Read\",{\"file_path\":\"x\"});assert d[\"verdict\"]==\"gel\",d" "http://127.0.0.1:${R}00" cles/reponses.pub "$PYC"'
+kill -INT "$SERVE_J"; wait "$SERVE_J" 2>/dev/null || true
 echo "--- Consommation"
 conso() { curl -s -b biscuits "http://127.0.0.1:${P}01/admin/consommation?heures=1" > conso.json; }
 lc() { python3 -c "import json; c=json.load(open('conso.json')); print($1)"; }

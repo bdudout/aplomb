@@ -213,6 +213,11 @@ pub fn sequence_du_fil(entrees: &[Entree], max: usize, fil: Option<&str>) -> Str
                     .map(|a| champ(a, "moniteur"));
                 let regle = texte(durci_par.unwrap_or(champ(c, "regle")), 40);
                 match champ(c, "verdict") {
+                    // Point en journalisation : l'action est passée, le filtrage l'aurait arrêtée.
+                    "allow" if !champ(c, "verdict_calcule").is_empty() => l.push(format!(
+                        "    S->>O: autorisé (journalisation : aurait été {}, {regle})",
+                        texte(&champ(c, "verdict_calcule").to_uppercase(), 10)
+                    )),
                     "allow" => l.push("    S->>O: autorisé".into()),
                     "review" => l.push(format!("    S->>H: revue demandée ({regle})")),
                     "gel" if gelee => l.push(format!("    S--x{p}: GEL (session déjà gelée)")),
@@ -407,5 +412,18 @@ mod tests {
         let f = sequence_du_fil(&e, 200, Some("client-7310"));
         assert!(f.contains("fil client-7310 seulement") && f.contains("A->>S: 6. lire") && !f.contains("rediger") && !f.contains("participant D1"), "{f}");
         assert!(f.contains("mandat m v1"), "{f}");
+    }
+
+    #[test]
+    fn point_en_journalisation() {
+        let dir = std::env::temp_dir().join(format!("aplomb-mermaid-point-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut j = Journal::ouvrir(&dir).unwrap();
+        let d = json!({"outil": "envoyer", "verbe": "envoyer", "ressource": "x", "verdict": "allow",
+            "regle": "journalisation:envoi-externe", "verdict_calcule": "deny", "point": "journalisation"});
+        j.ajouter("s", "decision", d, 1).unwrap();
+        let m = sequence(&lire_session(&j.chemin("s")).unwrap(), 50);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(m.contains("autorisé (journalisation : aurait été DENY, journalisation:envoi-externe)"), "{m}");
     }
 }

@@ -186,7 +186,12 @@ function ajouter(evt) {
   ];
   cellules.forEach((c, i) => {
     const td = document.createElement("td");
-    if (i === 3) { td.className = "v " + verdict; td.textContent = verdict; }
+    if (i === 3) {
+      td.className = "v " + verdict;
+      // Point en journalisation (mandat) : passé, mais le filtrage l'aurait arrêté.
+      td.textContent = d.verdict_calcule ? `${verdict} · journalisé (${d.verdict_calcule})` : verdict;
+      if (d.verdict_calcule) td.title = "Point de collecte en journalisation : l'action est passée ; le filtrage aurait rendu " + d.verdict_calcule;
+    }
     else { td.appendChild(texte(c)); }
     if (i === 4) td.className = "res";
     tr.appendChild(td);

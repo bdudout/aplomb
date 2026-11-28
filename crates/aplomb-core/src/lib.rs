@@ -33,6 +33,7 @@ pub mod modele;
 pub mod modules;
 pub mod moniteurs;
 pub mod passerelle;
+pub mod points;
 pub mod politique;
 pub mod preuves;
 pub mod profils;

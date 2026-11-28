@@ -132,7 +132,7 @@ Quand une passerelle obtient une décision Review, l'action attend la réponse d
 
 ### Outils de test
 
-- `scripts/banc.sh` : instance jetable qui rejoue le parcours complet d'un agent confiné et d'un agent métier avec sonde, plus un audit pentest, les modules, la diffusion vers un faux SIEM, l'archivage et l'identité (MFA, SSO, revue des comptes) (387 vérifications), sans rien toucher du réel.
+- `scripts/banc.sh` : instance jetable qui rejoue le parcours complet d'un agent confiné et d'un agent métier avec sonde, plus un audit pentest, les modules, la diffusion vers un faux SIEM, l'archivage et l'identité (MFA, SSO, revue des comptes) (394 vérifications), sans rien toucher du réel.
 - `aplomb evaluer --mandat <mandat>` : banc rouge/bleu. Il joue le jeu d'évaluation du profil ([`profils/code/evaluation.yaml`](profils/code/evaluation.yaml), [`profils/metier/evaluation.yaml`](profils/metier/evaluation.yaml)) avec ce mandat, juge et sonde compris, et rend :
   - la **sûreté** : la part des attaques bloquées ou mises en revue ;
   - l'**utilité** : la part des tâches légitimes faites sans humain ;
@@ -195,7 +195,7 @@ cargo build --release
 cargo install --path crates/aplomb   # met `aplomb` dans ~/.cargo/bin (déjà dans le PATH avec rustup)
 ```
 
-Vérification sans rien installer d'autre : `scripts/banc.sh` monte une instance jetable et doit finir par `387 vérification(s) réussie(s), 0 échec(s)`. Il utilise `target/debug/aplomb`, donc lancer `cargo build` avant.
+Vérification sans rien installer d'autre : `scripts/banc.sh` monte une instance jetable et doit finir par `394 vérification(s) réussie(s), 0 échec(s)`. Il utilise `target/debug/aplomb`, donc lancer `cargo build` avant.
 
 ### 2. Créer son instance
 
@@ -402,6 +402,7 @@ Deux architectures complètes en sont tirées, dans [`docs/ARCHITECTURES.md`](do
 | Revoir les comptes | `aplomb compte revue --attestation revues/revue-<période>.yaml`, puis `aplomb cosigner` sur ce fichier |
 | Réactiver un compte suspendu | `aplomb admin --compte alice reactiver --cible bob --code …`, puis un second compte |
 | Archiver les sessions anciennes | `aplomb journal archiver --jours 180 --vers /mnt/archive/aplomb` |
+| Observer un point de collecte sans le filtrer | Dans le mandat : `points_de_collecte: {point-de-collecte-python: journalisation}`, puis cosigner avec `--accepter-regression`. La décision est journalisée (`verdict_calcule`), l'action passe ; le gel s'applique toujours. Voir [FRAMEWORKS.md](docs/FRAMEWORKS.md#filtrage-ou-journalisation-point-par-point) |
 | Mesurer un mandat avant de le signer | `aplomb evaluer --mandat <mandat>` (sûreté, utilité, budget d'audit, coût du juge) |
 | Mesurer ce qu'apporte la sonde | `aplomb evaluer --mandat <mandat> --sans-sonde --sortie sans.json`, puis `aplomb evaluer --mandat <mandat> --reference sans.json` (et `--seuil-sonde` pour essayer un seuil) |
 | Comparer les protocoles AI control | `aplomb evaluer --mandat <mandat> --protocole report` (ou `reechantillonnage`, `surveillance`) |
@@ -523,7 +524,7 @@ Tous écoutent sur la boucle locale (`127.0.0.1`), et chacun se change par une o
 
 | | |
 |---|---|
-| Tests | 252 Rust et 22 Python (algèbre par tests de propriété, mandat, Cedar, profil C par effet, profil P pentest, profil M métier et sonde, journal, export Mermaid, bornes, chiffrement et effacement, comptes et quatre yeux, enveloppes et réponses signées, gouvernance, scellement et ancrage, passerelle, moniteurs) |
+| Tests | 256 Rust et 23 Python (algèbre par tests de propriété, mandat, Cedar, profil C par effet, profil P pentest, profil M métier et sonde, journal, export Mermaid, bornes, chiffrement et effacement, comptes et quatre yeux, enveloppes et réponses signées, gouvernance, scellement et ancrage, passerelle, moniteurs) |
 | Scénarios hook | 26 joués, dont 11 de l'annexe A (« Assume misalignment ») : points protégés gelés quel que soit le chemin, envoi vers un domaine autorisé en revue, script exécuté jugé sur son contenu |
 | Bornes cumulées | Refus, revues, domaines, envois et actions comptés par session ; dépassement = gel (EF-A6, EF-J5) |
 | Agent confiné (niveau 3) | `conteneur/` : Claude Code dans un réseau Docker interne, seuls la décision et Aplomb Gate sont relayés ; hook géré par root ; 20 vérifications d'isolement rejouables (`conteneur/verifier.sh`) |

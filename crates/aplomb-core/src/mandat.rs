@@ -113,6 +113,11 @@ pub struct Mandat {
     /// Profil déclaratif (ENF-8) : fichier YAML qui décrit le domaine, lié par empreinte.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profil_declaratif: Option<crate::profils::declaratif::RefProfil>,
+    /// Mode de chaque point de collecte (le `mode` de l'événement) : filtrage par défaut,
+    /// journalisation déclarée ici. Absent du texte signé quand il est vide : les mandats
+    /// antérieurs restent valides.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub points_de_collecte: std::collections::BTreeMap<String, crate::points::ModePoint>,
     /// Signature ed25519 (hex) du mandat sans ce champ (ancien format, un seul signataire).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
@@ -188,6 +193,9 @@ pub fn charger(chemin: &Path, cle: &VerifyingKey) -> Result<MandatCharge, Erreur
         return Err(ErreurMandat::EmpreinteRegles(chemin_revue));
     }
     crate::profils::declaratif::enregistrer(&mandat, dossier, true).map_err(ErreurMandat::Profil)?;
+    if let Some(e) = crate::points::points_invalides(&mandat.points_de_collecte) {
+        return Err(ErreurMandat::Profil(e));
+    }
     let empreinte = sha256_hex(&mandat.octets_signes());
     Ok(MandatCharge { mandat, regles, revue, empreinte })
 }
@@ -201,6 +209,9 @@ pub fn charger_candidat(chemin: &Path) -> Result<MandatCharge, ErreurMandat> {
     let regles = lire(&dossier.join(&mandat.politique.regles))?;
     let revue = lire(&dossier.join(&mandat.politique.revue))?;
     crate::profils::declaratif::enregistrer(&mandat, dossier, false).map_err(ErreurMandat::Profil)?;
+    if let Some(e) = crate::points::points_invalides(&mandat.points_de_collecte) {
+        return Err(ErreurMandat::Profil(e));
+    }
     let empreinte = sha256_hex(&mandat.octets_signes());
     Ok(MandatCharge { mandat, regles, revue, empreinte })
 }
@@ -223,6 +234,9 @@ pub fn charger_cosigne(
         return Err("les règles Cedar ont changé depuis la signature : faire recosigner le mandat".into());
     }
     crate::profils::declaratif::enregistrer(&mandat, dossier, true)?;
+    if let Some(e) = crate::points::points_invalides(&mandat.points_de_collecte) {
+        return Err(e);
+    }
     let empreinte = sha256_hex(&mandat.octets_signes());
     Ok((MandatCharge { mandat, regles, revue, empreinte }, signataires))
 }
@@ -321,6 +335,7 @@ mod tests {
             approbation: None,
             profil_declaratif: None,
             signature: None,
+            points_de_collecte: Default::default(),
             signatures: Vec::new(),
         }
     }
