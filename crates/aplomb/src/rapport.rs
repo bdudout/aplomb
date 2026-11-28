@@ -66,7 +66,7 @@ pub fn executer(o: Options) -> Result<(), String> {
         }
     }
     let (cle_priv, cle_pub) = if o.pousser.is_some() {
-        let k = crate::cle_maitresse::lire_cle_privee(&o.cle, "reponses")?;
+        let k = crate::serveur::lire_cle_reponses(&o.cle, Some(&o.confiance))?;
         let p = k.verifying_key();
         (Some(k), p)
     } else {

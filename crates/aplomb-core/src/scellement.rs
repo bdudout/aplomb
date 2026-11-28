@@ -162,8 +162,17 @@ pub struct Rapport {
 /// comme les autres, elle prouve qu'une session absente a été archivée, et dans quel état.
 pub const SESSION_RETENTION: &str = "_retention";
 
-/// Sessions archivées : fichier → (dernier numéro, dernière empreinte).
-fn archivees(dossier_journal: &Path) -> std::collections::HashMap<String, (u64, String)> {
+/// Une demande d'archivage du registre : numéro et empreinte de la session archivée,
+/// dossier de la copie, numéro de l'entrée dans le registre.
+struct Archivage {
+    seq: u64,
+    empreinte: String,
+    vers: String,
+    entree: u64,
+}
+
+/// Sessions archivées, d'après le registre : fichier → archivage.
+fn archivees(dossier_journal: &Path) -> std::collections::HashMap<String, Archivage> {
     let mut m = std::collections::HashMap::new();
     let chemin = dossier_journal.join(journal::nom_fichier(SESSION_RETENTION));
     for l in std::fs::read_to_string(chemin).unwrap_or_default().lines() {
@@ -171,10 +180,26 @@ fn archivees(dossier_journal: &Path) -> std::collections::HashMap<String, (u64, 
         let c = &e.contenu;
         if c.get("action").and_then(|x| x.as_str()) == Some("archivage") {
             let s = |k: &str| c.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
-            m.insert(s("fichier"), (c.get("seq").and_then(|x| x.as_u64()).unwrap_or(0), s("empreinte")));
+            let a = Archivage { seq: c.get("seq").and_then(|x| x.as_u64()).unwrap_or(0), empreinte: s("empreinte"), vers: s("vers"), entree: e.seq };
+            m.insert(s("fichier"), a);
         }
     }
     m
+}
+
+/// L'absence d'une session scellée est-elle prouvée être un archivage ? Le registre se
+/// réécrit sans clé (chaîne SHA-256) : sa seule parole ne suffit pas. Il faut soit que
+/// l'entrée du registre soit couverte par le dernier scellé, soit que la copie d'archive
+/// soit présente et finisse exactement sur l'entrée scellée.
+fn archivage_prouve(dossier_journal: &Path, fichier: &str, t: &Tete, a: &Archivage, scelle: &[Tete]) -> bool {
+    if a.seq != t.seq || a.empreinte != t.empreinte {
+        return false;
+    }
+    let registre = journal::nom_fichier(SESSION_RETENTION);
+    let couvert = scelle.iter().any(|s| s.fichier == registre && a.entree <= s.seq && entree_a(&dossier_journal.join(&registre), s.seq).is_some_and(|e| e.empreinte == s.empreinte));
+    let copie = !a.vers.is_empty()
+        && journal::verifier(&Path::new(&a.vers).join(fichier)).ok().flatten().is_some_and(|e| e.seq == t.seq && e.empreinte == t.empreinte);
+    couvert || copie
 }
 
 /// Bilan d'un archivage.
@@ -216,7 +241,9 @@ pub fn archiver(dossier_journal: &Path, vers: &Path, avant_ms: u64, maintenant: 
             Ok(Some(e)) if e.empreinte == t.empreinte => {}
             _ => return Err(format!("copie de {} incorrecte : archivage arrêté, rien n'est retiré", t.fichier)),
         }
-        let detail = serde_json::json!({"action": "archivage", "fichier": t.fichier, "seq": t.seq, "empreinte": t.empreinte, "derniere_entree": der.horodatage});
+        let vers_abs = std::fs::canonicalize(vers).unwrap_or_else(|_| vers.to_path_buf());
+        let detail = serde_json::json!({"action": "archivage", "fichier": t.fichier, "seq": t.seq, "empreinte": t.empreinte,
+            "derniere_entree": der.horodatage, "vers": vers_abs.to_string_lossy()});
         j.ajouter(SESSION_RETENTION, "administration", detail, maintenant).map_err(|e| e.to_string())?;
         std::fs::remove_file(&chemin).map_err(|e| format!("{} : {e}", chemin.display()))?;
         bilan.archivees.push(t.fichier);
@@ -255,11 +282,18 @@ pub fn verifier(dossier_journal: &Path, cle: &VerifyingKey) -> Result<Rapport, S
         let chemin = dossier_journal.join(&t.fichier);
         if !chemin.exists() {
             match archives.get(&t.fichier) {
-                Some((seq, emp)) if *seq > t.seq || (*seq == t.seq && *emp == t.empreinte) => {
+                Some(a) if archivage_prouve(dossier_journal, &t.fichier, t, a, &dernier.sessions) => {
                     r.sessions_archivees += 1;
                     continue;
                 }
-                _ => return Err(format!("session {} scellée puis supprimée", t.fichier)),
+                Some(_) => {
+                    return Err(format!(
+                        "session {} absente : le registre la dit archivée, mais ni le dernier scellé ni la copie d'archive ne le prouvent \
+                         (copie déplacée ? vérifier après le prochain scellé, ou remettre la copie à sa place)",
+                        t.fichier
+                    ))
+                }
+                None => return Err(format!("session {} scellée puis supprimée", t.fichier)),
             }
         }
         match entree_a(&chemin, t.seq) {

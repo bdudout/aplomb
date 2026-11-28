@@ -151,7 +151,19 @@ pub fn init(membres: &[String], comptes: &Path, mandats: &[PathBuf], confiance: 
         }
     }
     println!();
-    println!("Prêt. Lancer : ./target/debug/aplomb serve --mandat {}", mandats.first().map(|p| p.display().to_string()).unwrap_or_default());
+    let binaire = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "aplomb".into());
+    match mandats.first() {
+        Some(m) => {
+            println!("Prêt. Lancer : {binaire} serve --mandat {}", m.display());
+            println!("Puis brancher l'agent (hook) : voir README, étape « brancher l'agent » ; clé publique du superviseur : cles/reponses.pub (créée au premier serve).");
+            println!("Aplomb Watch : {binaire} admin --compte {} connexion", membres[0]);
+        }
+        None => println!(
+            "Prêt, mais aucun mandat dans mandats/ : copier un exemple (cp <clone>/exemples/mandat.yaml mandats/mon-projet.yaml), \
+             mettre dans perimetre.racine le chemin absolu du dépôt, puis {binaire} cosigner mandats/mon-projet.yaml --compte {}",
+            membres[0]
+        ),
+    }
     println!(
         "Les clés de {} et {} sont sur ce poste. Pour de vrais quatre yeux, chacun garde la sienne sur son propre poste.",
         membres[0], membres[1]

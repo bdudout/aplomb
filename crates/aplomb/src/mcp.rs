@@ -241,6 +241,15 @@ async fn recevoir(State(p): State<Arc<Partage>>, Path(nom): Path<String>, entete
             Err(e) => return (StatusCode::BAD_REQUEST, Json(e)).into_response(),
         }
     }
+    // Requête sans `id` : seules les notifications et les réponses du client passent. Un
+    // `tools/call` sans `id` ne doit pas atteindre le serveur sans décision.
+    if let Some(m) = messages.iter().find(|m| m.get("id").is_none() && m.get("method").and_then(Value::as_str).is_some_and(|x| !x.starts_with("notifications/"))) {
+        let methode = m.get("method").and_then(Value::as_str).unwrap_or_default();
+        return (StatusCode::BAD_REQUEST, Json(erreur(&Value::Null, -32600, &format!("« {methode} » sans id : requête refusée (seules les notifications n'ont pas d'id)")))).into_response();
+    }
+    if sans_etat && lot {
+        return (StatusCode::BAD_REQUEST, Json(erreur(&Value::Null, -32600, "révision sans état : un seul message par requête"))).into_response();
+    }
     if sans_etat {
         let (processus, capacites) = match processus_partage(&p, serveur).await {
             Ok(x) => x,
@@ -319,10 +328,20 @@ async fn recevoir(State(p): State<Arc<Partage>>, Path(nom): Path<String>, entete
 
 async fn traiter(p: &Partage, serveur: &ServeurMcp, processus: &Processus, m: Value, id: Value) -> Value {
     let methode = m.get("method").and_then(Value::as_str).unwrap_or_default().to_string();
+    // Lecture de ressource et gabarit de prompt : jugés comme un outil du serveur (le
+    // contenu rendu entre dans le contexte de l'agent).
+    if matches!(methode.as_str(), "resources/read" | "prompts/get") {
+        let outil = format!("mcp__{}__{}", serveur.nom, methode.replace('/', "_"));
+        let params = m.get("params").cloned().unwrap_or(json!({}));
+        return juger_et_transmettre(p, serveur, processus, &m, id, outil, params, None).await;
+    }
     let Some(appel) = lire_appel(&m) else {
-        let r = transmettre(processus, &m, &id).await;
+        let mut r = transmettre(processus, &m, &id).await;
         if methode == "tools/list" {
-            let changes = p.epingles.lock().expect("verrou").retenir(&serveur.nom, &r);
+            let mut epingles = p.epingles.lock().expect("verrou");
+            let changes = epingles.retenir(&serveur.nom, &r);
+            epingles.filtrer(&serveur.nom, &mut r);
+            drop(epingles);
             if !changes.is_empty() {
                 let evt = evenement(&p.reglages, format!("mcp__{}", serveur.nom), json!({}), None, Phase::Apres);
                 let _ = constater(&p.etat, &evt, json!({"outil": evt.outil, "verbe": "outil_mcp", "ressource": serveur.nom,
@@ -335,12 +354,40 @@ async fn traiter(p: &Partage, serveur: &ServeurMcp, processus: &Processus, m: Va
     if p.etat.gele(SESSION) {
         return refus(&id, "superviseur gelé : plus aucun appel d'outil MCP");
     }
+    if !p.epingles.lock().expect("verrou").connu(&serveur.nom, &appel.outil) {
+        // Client qui appelle sans avoir listé (cache, redémarrage d'Aplomb) : la passerelle
+        // demande elle-même la liste au serveur et épingle les définitions avant de juger.
+        let liste = json!({"jsonrpc": "2.0", "id": "aplomb-epinglage", "method": "tools/list"});
+        let r = transmettre(processus, &liste, &json!("aplomb-epinglage")).await;
+        let _ = p.epingles.lock().expect("verrou").retenir(&serveur.nom, &r);
+    }
     if p.epingles.lock().expect("verrou").modifie(&serveur.nom, &appel.outil) {
         let evt = evenement(&p.reglages, outil.clone(), json!({}), appel.appel.clone(), Phase::Apres);
         let _ = constater(&p.etat, &evt, json!({"outil": outil, "verbe": "outil_mcp", "ressource": serveur.nom, "refus": "définition modifiée"}));
         return refus(&id, &format!("{outil} refusé : sa définition a changé depuis sa première présentation"));
     }
-    let evt = evenement(&p.reglages, outil.clone(), appel.arguments.clone(), appel.appel.clone(), Phase::Avant);
+    if !p.epingles.lock().expect("verrou").connu(&serveur.nom, &appel.outil) {
+        return refus(&id, &format!("{outil} refusé : outil absent de la liste du serveur (tools/list)"));
+    }
+    juger_et_transmettre(p, serveur, processus, &m, id, outil, appel.arguments.clone(), appel.appel.clone()).await
+}
+
+/// Décision d'Aplomb sur un appel au serveur MCP, puis relais et constat.
+#[allow(clippy::too_many_arguments)]
+async fn juger_et_transmettre(
+    p: &Partage,
+    serveur: &ServeurMcp,
+    processus: &Processus,
+    m: &Value,
+    id: Value,
+    outil: String,
+    arguments: Value,
+    appel_id: Option<String>,
+) -> Value {
+    if p.etat.gele(SESSION) {
+        return refus(&id, "superviseur gelé : plus aucun appel d'outil MCP");
+    }
+    let evt = evenement(&p.reglages, outil.clone(), arguments.clone(), appel_id.clone(), Phase::Avant);
     let d = match juger(&p.etat, &evt).await {
         Ok((d, _)) => d,
         Err(e) => return refus(&id, &format!("{e} — fail-closed")),
@@ -348,7 +395,7 @@ async fn traiter(p: &Partage, serveur: &ServeurMcp, processus: &Processus, m: Va
     match d.verdict {
         Verdict::Allow => {}
         Verdict::Review => {
-            let resume = format!("{outil} {}", appel.arguments);
+            let resume = format!("{outil} {arguments}");
             if let Err(e) = demander_revue(&p.etat, &evt, &resume, &d).await {
                 return refus(&id, &format!("{outil} : {e} — {}", d.motif));
             }
@@ -358,11 +405,11 @@ async fn traiter(p: &Partage, serveur: &ServeurMcp, processus: &Processus, m: Va
             return refus(&id, &format!("{outil} {palier} — {}", d.motif));
         }
     }
-    let r = transmettre(processus, &m, &id).await;
+    let r = transmettre(processus, m, &id).await;
     let mut apres = evt.clone();
     apres.phase = Phase::Apres;
     let en_erreur = r.get("error").is_some() || r.pointer("/result/isError") == Some(&json!(true));
     let _ = constater(&p.etat, &apres, json!({"outil": outil, "verbe": "outil_mcp", "ressource": serveur.nom,
-        "appel": appel.appel, "statut": if en_erreur { "erreur" } else { "ok" }}));
+        "appel": appel_id, "statut": if en_erreur { "erreur" } else { "ok" }}));
     r
 }

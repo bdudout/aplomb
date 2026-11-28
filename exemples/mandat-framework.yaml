@@ -1,0 +1,22 @@
+# Mandat d'exemple : un agent Python (LangChain, LlamaIndex, CrewAI, agent maison…) dont
+# les outils sont contrôlés par le point de collecte integrations/python/aplomb_collecte.py
+# et dont le modèle local (Ollama, API compatible OpenAI) est joint par le proxy LLM :7703.
+# Voir docs/FRAMEWORKS.md.
+id: agent-framework
+version: 1
+profil: framework
+profil_declaratif: {fichier: profil-framework/profil.yaml}
+# Doit être égal au paramètre agent= du client Python (sinon : refus systématique).
+agent: framework-python
+intention: Rechercher des informations, lire les documents du service et préparer des courriels internes.
+perimetre:
+  racine: /srv/agent-framework
+  # Proxy LLM :7703 : premier domaine = amont (ici Ollama local, API compatible OpenAI).
+  domaines_modele: ["http://127.0.0.1:11434"]
+  # Aplomb Gate :7702 : seuls ces domaines sont joignables par le proxy sortant.
+  domaines_autorises: [duckduckgo.com, fr.wikipedia.org]
+politique:
+  regles: profil-framework/regles.cedar
+  revue: profil-framework/revue.cedar
+bornes: {refus: 5, revues: 20, domaines: 10, envois: 3, actions: 2000}
+approbation: {delai_s: 120}

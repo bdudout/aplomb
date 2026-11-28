@@ -131,11 +131,14 @@ pub fn normaliser(agent: AgentHook, evt: &Value) -> Result<Vec<Appel>, String> {
                 match outil.as_str() {
                     "shell" | "exec_command" | "local_shell" => {
                         // Commande en tableau (["bash", "-lc", "…"]) ou en chaîne.
-                        let c = match entree.get("command") {
-                            Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).last().unwrap_or_default().to_string(),
+                        let c = match entree.get("command").or_else(|| entree.get("cmd")) {
+                            Some(Value::Array(a)) => commande_argv(&a.iter().filter_map(Value::as_str).collect::<Vec<_>>()),
                             Some(Value::String(s)) => s.clone(),
                             _ => String::new(),
                         };
+                        if c.trim().is_empty() {
+                            return Err("commande Codex illisible (ni command ni cmd) : refusée".into());
+                        }
                         outil = "Bash".into();
                         entree = json!({"command": c});
                     }
@@ -222,6 +225,26 @@ pub fn sortie(agent: AgentHook, evenement: &str, r: Reponse, motif: &str) -> Opt
     }
 }
 
+/// Ligne de commande d'un argv : `["bash", "-lc", "…"]` donne le script ; tout autre argv
+/// est rejoint avec les guillemets du shell (`["rm", "-rf", "src"]` donne `rm -rf src`,
+/// jamais le seul dernier élément).
+fn commande_argv(argv: &[&str]) -> String {
+    const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "fish"];
+    if argv.len() >= 3 && SHELLS.contains(&argv[0].rsplit('/').next().unwrap_or(argv[0])) && matches!(argv[1], "-c" | "-lc" | "-ic" | "-cl") {
+        return argv[2..].join(" ");
+    }
+    argv.iter()
+        .map(|a| {
+            if !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:@%+,~".contains(c)) {
+                a.to_string()
+            } else {
+                format!("'{}'", a.replace('\'', "'\\''"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,5 +282,18 @@ mod tests {
         assert_eq!(sortie(AgentHook::Cursor, "beforeShellExecution", Reponse::Demander, "m").unwrap()["permission"], "deny");
         assert_eq!(sortie(AgentHook::Cursor, "preToolUse", Reponse::Rien, "").unwrap()["permission"], "allow");
         assert!(sortie(AgentHook::Cursor, "afterFileEdit", Reponse::Rien, "").is_none());
+    }
+}
+
+#[cfg(test)]
+mod tests_argv {
+    use super::commande_argv;
+
+    #[test]
+    fn argv_codex_rejoint() {
+        assert_eq!(commande_argv(&["rm", "-rf", "/Users/x/Documents"]), "rm -rf /Users/x/Documents");
+        assert_eq!(commande_argv(&["bash", "-lc", "git push --force"]), "git push --force");
+        assert_eq!(commande_argv(&["/bin/zsh", "-c", "ls"]), "ls");
+        assert_eq!(commande_argv(&["python3", "-c", "print('a b')"]), "python3 -c 'print('\\''a b'\\'')'");
     }
 }

@@ -212,6 +212,12 @@ impl Superviseur {
         Some(Consultation::Sonde { intention: self.mandat.mandat.intention.clone(), texte: crate::sonde::texte(evt, raisonnement) })
     }
 
+    /// Le budget de la sonde est-il épuisé pour cette session, sur une action encore permise ?
+    pub fn budget_sonde_epuise(&self, evt: &EvenementOutil) -> bool {
+        self.sonde().is_some_and(|cfg| self.appels_sonde.get(&evt.session).copied().unwrap_or(0) >= cfg.appels_max)
+            && self.examiner(evt).1 == Verdict::Allow
+    }
+
     /// Charge tous les filtres du mandat, fichiers compris (relatifs à `dossier`, celui du
     /// mandat). `exiger_empreinte` : en service, un fichier non lié par la cosignature est
     /// refusé (EF-M3).

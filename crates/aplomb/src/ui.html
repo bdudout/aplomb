@@ -215,7 +215,7 @@ async function rafraichir() {
 
 function nonConnecte() {
   $("compte").textContent = "non connecté";
-  $("mandat").textContent = "Connexion : aplomb admin connexion --compte <id>, puis ouvrir le lien affiché.";
+  $("mandat").textContent = "Connexion : aplomb admin --compte <id> connexion, puis ouvrir le lien affiché (2 minutes).";
   for (const id of ["geler", "degeler", "verifier", "quitter"]) $(id).disabled = true;
 }
 
@@ -228,7 +228,9 @@ async function admin(chemin) {
   $("info").textContent = r.ok ? (ISSUES[v.issue] || "ok") : `refusé : ${v.erreur || r.status}`;
 }
 
-$("geler").onclick = () => admin("/admin/gel");
+$("geler").onclick = () => {
+  if (confirm("Geler toutes les sessions ? Les agents seront bloqués ; le dégel demandera deux comptes.")) admin("/admin/gel");
+};
 $("degeler").onclick = () => admin("/admin/degel");
 $("quitter").onclick = async () => {
   await fetch("/admin/deconnexion", { method: "POST" });
@@ -576,6 +578,11 @@ $("recharger").onclick = chargerSessions;
   for (const evt of await (await fetch("/admin/historique")).json()) if (!estRevue(evt)) ajouter(evt);
   chargerRevues();
   const flux = new EventSource("/admin/events");
+  // Service arrêté : la vue le dit (les agents, eux, sont bloqués).
+  flux.onerror = () => {
+    $("info").textContent = "Superviseur injoignable : les agents sont bloqués (fail-closed). Relancer aplomb serve, puis recharger la page.";
+  };
+  flux.onopen = () => { if ($("info").textContent.startsWith("Superviseur injoignable")) $("info").textContent = ""; };
   flux.onmessage = (m) => {
     const evt = JSON.parse(m.data);
     if (estRevue(evt)) chargerRevues(); else ajouter(evt);

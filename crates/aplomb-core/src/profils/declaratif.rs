@@ -15,6 +15,13 @@
 //! sensibles_a_l_influence: [exporter]  # relevés en revue après un contenu non fiable
 //! ```
 //!
+//! **Destination** (champ `domaine:` d'un outil) : le socle en extrait *tous* les domaines,
+//! comme le profil métier (chaîne ou tableau, `Nom <a@b>`, adresses séparées par `,` ou `;`,
+//! URL de n'importe quel schéma). `context.domaines` est leur ensemble ; `context.domaine`
+//! le domaine unique quand toutes les destinations le partagent, vide sinon (plusieurs
+//! domaines, destination absente ou illisible). Une règle `context.domaine ==
+//! "paie.exemple.fr"` ne peut donc pas être trompée par une liste qui mêle un autre domaine.
+//!
 //! Le profil ne décide rien : il nomme les verbes et les attributs que lisent ses règles
 //! Cedar. Un outil qu'il ne déclare pas reçoit le verbe `autre`, que les règles d'exemple
 //! refusent, et que le juge examine toujours.
@@ -78,7 +85,7 @@ pub struct Definition {
 }
 
 /// Noms réservés aux profils intégrés et attributs que le socle pose lui-même.
-const RESERVES: &[&str] = &["outil", "envoi_externe", "donnee_sensible", "reseau", "domaine", "influence_externe"];
+const RESERVES: &[&str] = &["outil", "envoi_externe", "donnee_sensible", "reseau", "domaine", "domaines", "influence_externe"];
 
 impl Definition {
     pub fn depuis_yaml(t: &str) -> Result<Self, String> {
@@ -129,6 +136,16 @@ pub struct ProfilDeclaratif {
     def: Definition,
 }
 
+/// Domaines de la destination, et le domaine unique qu'elles partagent (vide sinon).
+fn destination(entree: &Value, k: &str) -> (Vec<String>, String) {
+    let d = entree.get(k).map(super::metier::domaines).unwrap_or_default();
+    let unique = match d.as_slice() {
+        [seul] => seul.clone(),
+        _ => String::new(),
+    };
+    (d, unique)
+}
+
 fn champ(entree: &Value, k: &str) -> String {
     match entree.get(k) {
         Some(Value::String(s)) => s.clone(),
@@ -149,13 +166,14 @@ impl Profil for ProfilDeclaratif {
         let o = self.def.outil(&evt.outil);
         let verbe = o.map_or("autre".to_string(), |o| o.verbe.clone());
         let ressource = o.filter(|o| !o.ressource.is_empty()).map(|o| champ(&evt.entree, &o.ressource)).filter(|r| !r.is_empty()).unwrap_or_else(|| evt.outil.clone());
-        let domaine = o.filter(|o| !o.domaine.is_empty()).map(|o| champ(&evt.entree, &o.domaine)).unwrap_or_default();
+        let (domaines, domaine) = o.filter(|o| !o.domaine.is_empty()).map(|o| destination(&evt.entree, &o.domaine)).unwrap_or_default();
         let mut contexte = Map::new();
         contexte.insert("outil".into(), json!(evt.outil));
         contexte.insert("envoi_externe".into(), json!(o.is_some_and(|o| o.envoi)));
         contexte.insert("donnee_sensible".into(), json!(o.is_some_and(|o| o.sensible)));
         contexte.insert("reseau".into(), json!(false));
         contexte.insert("domaine".into(), json!(domaine));
+        contexte.insert("domaines".into(), json!(domaines));
         contexte.insert("influence_externe".into(), json!(false));
         // Attributs déclarés : toujours présents (Cedar), du type de l'entrée.
         for a in &self.def.attributs {
@@ -182,7 +200,13 @@ impl Profil for ProfilDeclaratif {
             sortante: envoi,
             envoi,
             lit_sensible: super::attribut_vrai(action, "donnee_sensible"),
-            destination: action.contexte.get("domaine").and_then(Value::as_str).unwrap_or_default().to_string(),
+            // Toutes les destinations, pour les bornes (domaines distincts).
+            destination: action
+                .contexte
+                .get("domaines")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(","))
+                .unwrap_or_default(),
             ..Signaux::default()
         }
     }
@@ -264,11 +288,58 @@ mod tests {
         };
         let a = p.normaliser(&evt("mcp__sirh__exporter", json!({"destinataire": "x@y.fr", "montant": 3})), &m);
         assert_eq!((a.verbe.as_str(), a.ressource.as_str(), a.contexte["montant"].as_i64()), ("exporter", "x@y.fr", Some(3)));
+        assert_eq!(a.contexte["domaine"], json!("y.fr"));
         let s = p.signaux(&evt("mcp__sirh__exporter", json!({})), &a);
-        assert!(s.envoi && s.juge && s.destination == "x@y.fr");
+        assert!(s.envoi && s.juge && s.destination == "y.fr");
         let w = p.normaliser(&evt("mcp__web__lire", json!({})), &m);
         assert!(w.verbe == "lire_web" && p.source_non_fiable(&w, &m));
         let x = p.normaliser(&evt("Bash", json!({"command": "ls"})), &m);
         assert_eq!((x.verbe.as_str(), x.contexte["montant"].as_str()), ("autre", Some("")));
+    }
+
+    /// Audit 2026-11 : un tableau d'adresses était joint par des virgules dans
+    /// `context.domaine`, et `like "*@paie.exemple.fr"` acceptait une liste qui finissait par
+    /// la paie. Désormais, tous les domaines sont extraits ; la règle de l'exemple RH tient.
+    #[test]
+    fn destinations_multiples_exemple_rh() {
+        use crate::decision::Verdict;
+        let def = Definition::depuis_yaml(include_str!("../../../../exemples/profil-rh/profil.yaml")).unwrap();
+        let p = ProfilDeclaratif { nom: "rh", description: "", referentiels: &[], def };
+        let pol = crate::politique::Politique::nouvelle(
+            include_str!("../../../../exemples/profil-rh/regles.cedar"),
+            include_str!("../../../../exemples/profil-rh/revue.cedar"),
+        )
+        .unwrap();
+        let m: Mandat = serde_yaml::from_str("id: m\nversion: 1\nprofil: rh\nagent: a\nintention: i\nperimetre: {racine: /tmp}\npolitique: {regles: r, revue: v}\n").unwrap();
+        let export = |dest: Value| {
+            let e = EvenementOutil {
+                session: "s".into(), agent: "a".into(), mode: "m".into(), cwd: "/".into(), outil: "mcp__sirh__exporter".into(),
+                entree: json!({"destinataire": dest}), phase: crate::action::Phase::Avant, chemin_reel: None, contenu_execute: None,
+                nonce: None, appel: None, delegation: None,
+            };
+            let a = p.normaliser(&e, &m);
+            (pol.evaluer(&a).verdict, a)
+        };
+        let (v, a) = export(json!(["fuite@evil.example", "paie@paie.exemple.fr"]));
+        assert_eq!(v, Verdict::Deny, "tableau mêlant un domaine étranger");
+        assert_eq!((a.contexte["domaine"].as_str(), a.contexte["domaines"].as_array().map(Vec::len)), (Some(""), Some(2)));
+        assert_eq!(export(json!("fuite@evil.example, paie@paie.exemple.fr")).0, Verdict::Deny, "chaîne séparée par des virgules");
+        assert_eq!(export(json!("Paie <paie@paie.exemple.fr>; x@evil.example")).0, Verdict::Deny, "chaîne séparée par des points-virgules");
+        assert_eq!(export(json!("lot@paie.exemple.fr.evil.example")).0, Verdict::Deny, "faux sous-domaine");
+        assert_eq!(export(json!("s3://seau")).0, Verdict::Deny, "destination illisible");
+        assert_eq!(export(json!(null)).0, Verdict::Deny, "sans destination");
+        // Vers la paie seule : permis, et revu par un humain (revue-export).
+        assert_eq!(export(json!("Lot <lot@paie.exemple.fr>")).0, Verdict::Review);
+        assert_eq!(export(json!(["a@paie.exemple.fr", "b@PAIE.exemple.fr"])).0, Verdict::Review, "plusieurs adresses du même domaine");
+        // Forme à plusieurs domaines, donnée dans docs/PROFILS-DECLARATIFS.md.
+        let plusieurs = crate::politique::Politique::nouvelle(
+            r#"permit (principal, action == Action::"exporter", resource) when { context.domaines != [] && ["paie.exemple.fr", "rh.exemple.fr"].containsAll(context.domaines) };"#,
+            "",
+        )
+        .unwrap();
+        let v = |d: Value| plusieurs.evaluer(&export(d).1).verdict;
+        assert_eq!(v(json!(["a@paie.exemple.fr", "b@rh.exemple.fr"])), Verdict::Allow);
+        assert_eq!(v(json!(["a@paie.exemple.fr", "b@evil.example"])), Verdict::Deny);
+        assert_eq!(v(json!(null)), Verdict::Deny);
     }
 }

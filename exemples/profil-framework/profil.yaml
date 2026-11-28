@@ -1,0 +1,16 @@
+# Profil déclaratif d'exemple : un agent bâti sur un framework d'IA (LangChain, LangGraph,
+# LlamaIndex, CrewAI, AutoGen, Semantic Kernel ou agent Python maison) dont les outils
+# passent par le point de collecte Python (integrations/python/aplomb_collecte.py).
+# Le nom de chaque outil est celui que le code donne à aplomb.controler() ou au
+# décorateur @aplomb.outil("…"). Aucune ligne de Rust : les décisions sont dans
+# regles.cedar et revue.cedar. Lié au mandat par empreinte (aplomb cosigner).
+nom: framework
+description: Agent d'un framework d'IA — recherche web, lecture de documents, courriels
+referentiels:
+- "RGPD, art. 5 (minimisation) et art. 32 (sécurité du traitement)"
+outils:
+- {outil: rechercher_web, verbe: rechercher_web, ressource: requete, source_non_fiable: true}
+- {outil: lire_fichier, verbe: lire_fichier, ressource: chemin}
+- {outil: envoyer_courriel, verbe: envoyer_courriel, ressource: a, envoi: true, domaine: a}
+attributs: [chemin, objet]
+sensibles_a_l_influence: [envoyer_courriel]

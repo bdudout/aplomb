@@ -107,6 +107,7 @@ async fn relayer(State((etat, r)): State<Partage>, methode: Method, uri: Uri, en
         .iter()
         .find(|(n, _)| n.as_str().contains("session-id"))
         .and_then(|(_, v)| v.to_str().ok())
+        .filter(|s| !crate::serveur::session_reservee(s))
         .map(String::from);
     let base = json!({"outil": OUTIL, "verbe": "modele", "ressource": chemin, "methode": methode.as_str(),
         "echange": echange, "session_agent": session_agent});
@@ -155,6 +156,10 @@ async fn relayer(State((etat, r)): State<Partage>, methode: Method, uri: Uri, en
         _ => (corps, Vec::new()),
     };
     let requete_json = serde_json::from_slice::<Value>(&corps).ok();
+    if let Some(motif) = requete_json.as_ref().filter(|_| aplomb_core::modele::conversation(chemin)).and_then(aplomb_core::modele::outils_hors_supervision) {
+        let _ = journaliser(base, json!({"refus": motif}));
+        return refus(StatusCode::FORBIDDEN, &format!("{motif} : ses actions échapperaient à Aplomb ; déclarer l'outil côté agent (hook) ou passer par la passerelle MCP"));
+    }
     let modele = requete_json.as_ref().and_then(|v| v.get("model").and_then(Value::as_str).map(String::from)).unwrap_or_default();
     // Prompt de l'utilisateur, secrets déjà masqués ; seuls les appels de conversation comptent.
     let prompt = requete_json.as_ref().filter(|_| aplomb_core::modele::conversation(chemin)).and_then(prompt);
@@ -284,8 +289,10 @@ async fn relayer(State((etat, r)): State<Partage>, methode: Method, uri: Uri, en
             issue["latence_ms"] = json!(latence);
             let _ = journaliser(base.clone(), issue);
         }
+        let noms: std::collections::HashMap<String, String> = analyser_reponse(&retenue.2).outils.into_iter().map(|o| (o.id, o.nom)).collect();
         for (id, (avis, juge)) in examen.par_outil {
-            etat.annoncer(&id, Annonce { raisonnement: examen.raisonnement.clone(), avis, juge, ..annonce.clone() });
+            let outil = noms.get(&id).cloned();
+            etat.annoncer(&id, Annonce { raisonnement: examen.raisonnement.clone(), avis, juge, outil, ..annonce.clone() });
         }
         // Réponses écartées : payées, donc comptées.
         if let Some(rl) = &releve {
@@ -331,7 +338,7 @@ async fn relayer(State((etat, r)): State<Partage>, methode: Method, uri: Uri, en
             if m.windows(8).any(|f| f == b"tool_use") || m.windows(10).any(|f| f == b"tool_calls") {
                 let (raisonnement, avis_r) = protocole.protocole.lire_raisonnement(&b.lu);
                 for o in analyser_reponse(&b.lu).outils {
-                    let a = Annonce { raisonnement: raisonnement.clone(), avis: avis_r.clone().into_iter().collect(), ..annonce.clone() };
+                    let a = Annonce { raisonnement: raisonnement.clone(), avis: avis_r.clone().into_iter().collect(), outil: Some(o.nom.clone()), ..annonce.clone() };
                     b.etat.annoncer(&o.id, a);
                 }
             }
@@ -398,7 +405,7 @@ impl Drop for Bilan {
             d.insert("statut".into(), json!(self.statut));
             d.insert("recu".into(), json!(self.recu));
             for o in &a.outils {
-                let annonce = Annonce { echange: d["echange"].as_u64().unwrap_or(0), session_agent: d["session_agent"].as_str().map(String::from), ..Default::default() };
+                let annonce = Annonce { echange: d["echange"].as_u64().unwrap_or(0), session_agent: d["session_agent"].as_str().map(String::from), outil: Some(o.nom.clone()), ..Default::default() };
                 self.etat.annoncer(&o.id, annonce);
             }
             d.insert("outils".into(), json!(a.outils));

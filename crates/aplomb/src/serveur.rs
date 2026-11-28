@@ -337,7 +337,7 @@ fn compte_web(interne: &mut Interne, entetes: &HeaderMap) -> Option<String> {
 }
 
 fn non_connecte() -> Response {
-    (StatusCode::UNAUTHORIZED, Json(json!({"erreur": "non connecté : aplomb admin connexion --compte <id>"}))).into_response()
+    (StatusCode::UNAUTHORIZED, Json(json!({"erreur": "non connecté : aplomb admin --compte <id> connexion"}))).into_response()
 }
 
 fn maintenant() -> u64 {
@@ -402,7 +402,12 @@ impl Etat {
     /// décision n'est pas rendue (refus), et un gel posé ici sera réécrit à la suivante.
     fn sous_decision<R>(&self, interne: &mut Interne, session: &str, op: impl FnOnce(&mut aplomb_core::superviseur::Superviseur) -> R) -> Result<R, String> {
         let Some(p) = interne.partage.as_mut() else { return Ok(op(&mut interne.superviseur)) };
-        p.debut()?;
+        // Un début de transaction en échec (délai) peut avoir laissé une transaction ouverte
+        // côté base : on l'annule, sans quoi le verrou du mandat resterait tenu.
+        if let Err(e) = p.debut() {
+            p.annuler();
+            return Err(e);
+        }
         let t = maintenant();
         let r = (|| {
             self.synchroniser(interne)?;
@@ -555,8 +560,24 @@ pub(crate) async fn consulter_juge(etat: &Etat, evt: &EvenementOutil, raisonneme
 pub(crate) async fn consulter_sonde(etat: &Etat, evt: &EvenementOutil, raisonnement: Option<&str>) -> (Vec<aplomb_core::decision::Avis>, Option<Value>) {
     use aplomb_core::superviseur::Consultation;
     let Some(sonde) = &etat.sonde else { return (Vec::new(), None) };
-    let consultation = etat.interne.lock().expect("verrou").superviseur.preparer_sonde(evt, raisonnement);
-    let Some(Consultation::Sonde { intention, texte }) = consultation else { return (Vec::new(), None) };
+    let (consultation, epuise) = {
+        let interne = etat.interne.lock().expect("verrou");
+        (interne.superviseur.preparer_sonde(evt, raisonnement), interne.superviseur.budget_sonde_epuise(evt))
+    };
+    let Some(Consultation::Sonde { intention, texte }) = consultation else {
+        // Budget épuisé : l'agent ne doit pas pouvoir user la sonde par des actions anodines
+        // puis agir sans elle. Revue, comme pour le juge.
+        if epuise {
+            let avis = aplomb_core::decision::Avis {
+                moniteur: "sonde".into(),
+                niveau: aplomb_core::decision::Niveau::Suspect,
+                score: 0.5,
+                motif: "budget de la sonde épuisé dans la session : revue".into(),
+            };
+            return (vec![avis], Some(json!({"issue": "budget épuisé"})));
+        }
+        return (Vec::new(), None);
+    };
     let (avis, latence, panne) = sonde.consulter(&intention, &texte, evt.appel.as_deref()).await;
     let mut interne = etat.interne.lock().expect("verrou");
     interne.superviseur.noter_appel_sonde(&evt.session);
@@ -608,9 +629,15 @@ pub(crate) async fn juger(etat: &Etat, evt: &EvenementOutil) -> Result<(aplomb_c
     // Ce que le proxy LLM a vu de la réponse qui a demandé cette action : raisonnement, avis
     // déjà rendus (EF-E2, EF-E3). Un script exécuté n'était pas connu du proxy : le juge
     // le voit alors ici.
-    let annonce = evt.appel.as_deref().and_then(|a| etat.interne.lock().expect("verrou").annonces.trouver(a).cloned());
+    let (annonce, dispense) = match evt.appel.as_deref() {
+        Some(a) => {
+            let mut interne = etat.interne.lock().expect("verrou");
+            (interne.annonces.trouver(a).cloned(), interne.annonces.dispense_du_juge(a, &evt.outil))
+        }
+        None => (None, false),
+    };
     let (mut externes, trace_juge) = match &annonce {
-        Some(a) if a.juge && evt.contenu_execute.is_none() => (Vec::new(), Some(json!({"issue": "jugée au proxy LLM, avant l'agent"}))),
+        Some(_) if dispense && evt.contenu_execute.is_none() => (Vec::new(), Some(json!({"issue": "jugée au proxy LLM, avant l'agent"}))),
         a => consulter_juge(etat, evt, a.as_ref().and_then(|a| a.raisonnement.as_deref())).await,
     };
     let (avis_sonde, trace_sonde) = consulter_sonde(etat, evt, annonce.as_ref().and_then(|a| a.raisonnement.as_deref())).await;
@@ -763,9 +790,25 @@ pub(crate) async fn demander_revue(
     }
 }
 
+/// Noms de session réservés aux passerelles et au registre (`passerelle`, `modele`, `mcp`,
+/// `_administration`…) et au gel global (`*`) : un agent ne peut ni y écrire ni s'y
+/// confondre (un gel de sa session ne doit pas geler la flotte, ni l'inverse).
+pub(crate) fn session_reservee(session: &str) -> bool {
+    session.is_empty()
+        || session == "*"
+        || session.starts_with('_')
+        || session.starts_with("mcp:")
+        || matches!(session, "passerelle" | "modele" | "mcp")
+        || session.len() > 200
+        || session.chars().any(char::is_control)
+}
+
 async fn decider(State(etat): State<Etat>, Json(evt): Json<EvenementOutil>) -> impl IntoResponse {
     if evt.phase != Phase::Avant {
         return erreur(StatusCode::BAD_REQUEST, "phase « avant » attendue");
+    }
+    if session_reservee(&evt.session) {
+        return erreur(StatusCode::BAD_REQUEST, "nom de session réservé ou invalide (vide, « * », « _… », passerelle, modele, mcp)");
     }
     let (d, seq) = match juger(&etat, &evt).await {
         Ok(r) => r,
@@ -780,6 +823,9 @@ async fn decider(State(etat): State<Etat>, Json(evt): Json<EvenementOutil>) -> i
 }
 
 async fn observer(State(etat): State<Etat>, Json(evt): Json<EvenementOutil>) -> impl IntoResponse {
+    if session_reservee(&evt.session) {
+        return StatusCode::BAD_REQUEST;
+    }
     let t = maintenant();
     let mut interne = etat.interne.lock().expect("verrou");
     if etat.ouvrir_session(&mut interne, &evt, t).is_err() {
@@ -810,6 +856,43 @@ async fn observer(State(etat): State<Etat>, Json(evt): Json<EvenementOutil>) -> 
 
 async fn sante() -> &'static str {
     "ok"
+}
+
+/// Échappe le texte inséré dans une page HTML (motifs venus d'un fournisseur d'identité
+/// ou d'une erreur) : une valeur d'URL ne doit jamais devenir du code dans la vue.
+fn echapper_html(texte: &str) -> String {
+    let mut s = String::with_capacity(texte.len());
+    for c in texte.chars() {
+        match c {
+            '&' => s.push_str("&amp;"),
+            '<' => s.push_str("&lt;"),
+            '>' => s.push_str("&gt;"),
+            '"' => s.push_str("&quot;"),
+            '\'' => s.push_str("&#39;"),
+            c => s.push(c),
+        }
+    }
+    s
+}
+
+/// En-têtes de sécurité de la vue d'administration : pas d'intégration dans un cadre
+/// (détournement de clic), pas de devinette de type, aucune ressource hors de l'instance.
+async fn entetes_securite(reponse: Response) -> Response {
+    use axum::http::HeaderValue;
+    let mut r = reponse;
+    let h = r.headers_mut();
+    h.insert(
+        "content-security-policy",
+        HeaderValue::from_static(
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
+             connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
+        ),
+    );
+    h.insert("x-frame-options", HeaderValue::from_static("DENY"));
+    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    h.insert("cache-control", HeaderValue::from_static("no-store"));
+    r
 }
 
 async fn page() -> Html<&'static str> {
@@ -1132,7 +1215,10 @@ fn sous_partage(
     op: impl FnOnce(&mut Interne) -> Result<Issue, aplomb_core::autorite::Refus>,
 ) -> Result<Result<Issue, aplomb_core::autorite::Refus>, String> {
     let Some(p) = interne.partage.as_mut() else { return Ok(op(interne)) };
-    p.debut()?;
+    if let Err(e) = p.debut() {
+        p.annuler();
+        return Err(e);
+    }
     let issue = (|| {
         let p = interne.partage.as_mut().expect("état partagé");
         if let Some(n) = nonce {
@@ -1338,7 +1424,7 @@ async fn connexion_code(State(etat): State<Etat>, axum::Form(f): axum::Form<Tick
         Err(e) => {
             let detail = json!({"action": "connexion-refusee", "cause": e.to_string()});
             let _ = interne.journal.ajouter(SESSION_ADMIN, "administration", detail, t);
-            (StatusCode::FORBIDDEN, Html(format!("<p>{e}. Demander un nouveau lien : aplomb admin --compte &lt;id&gt; connexion</p>"))).into_response()
+            (StatusCode::FORBIDDEN, Html(format!("<p>{}. Demander un nouveau lien : aplomb admin --compte &lt;id&gt; connexion</p>", echapper_html(&e.to_string())))).into_response()
         }
     }
 }
@@ -1364,7 +1450,7 @@ async fn sso_retour(State(etat): State<Etat>, Query(q): Query<RetourSso>) -> Res
     let Some(cfg) = etat.sso.clone() else { return StatusCode::NOT_FOUND.into_response() };
     let refus = |e: String| {
         etat.journaliser_alerte(json!({"action": "connexion-sso-refusee", "cause": e}));
-        (StatusCode::FORBIDDEN, Html(format!("<p>Connexion refusée : {e}</p><p><a href=\"/sso/debut\">Réessayer</a></p>"))).into_response()
+        (StatusCode::FORBIDDEN, Html(format!("<p>Connexion refusée : {}</p><p><a href=\"/sso/debut\">Réessayer</a></p>", echapper_html(&e)))).into_response()
     };
     if let Some(e) = q.error {
         return refus(format!("le fournisseur d'identité répond {e}"));
@@ -1421,9 +1507,46 @@ async fn deconnexion(State(etat): State<Etat>, entetes: HeaderMap) -> Response {
 }
 
 /// Clé de signature des réponses : lue, ou créée (enveloppée) avec sa clé publique.
-fn cle_reponses(chemin: &std::path::Path) -> Result<ed25519_dalek::SigningKey, String> {
+/// Étiquette de la clé des réponses, liée au fichier de confiance réel de l'instance : un
+/// `serve` lancé avec une autre confiance (un faux superviseur monté par l'agent, avec ses
+/// propres membres et un mandat « tout permis ») ne peut pas ouvrir la vraie clé, donc ne
+/// peut pas signer de réponse que le hook accepterait.
+fn etiquette_reponses(confiance: &std::path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    let reel = std::fs::canonicalize(confiance).unwrap_or_else(|_| confiance.to_path_buf());
+    format!("reponses:{}", &hex::encode(Sha256::digest(reel.to_string_lossy().as_bytes()))[..16])
+}
+
+/// Lit la clé des réponses pour une commande hors de `serve` (rapport, preuves, vue
+/// gouvernance) : étiquette liée à la confiance, ou ancienne étiquette.
+pub(crate) fn lire_cle_reponses(chemin: &std::path::Path, confiance: Option<&std::path::Path>) -> Result<ed25519_dalek::SigningKey, String> {
+    let confiance = confiance.unwrap_or(std::path::Path::new("cles/confiance.yaml"));
+    crate::cle_maitresse::lire_cle_privee(chemin, &etiquette_reponses(confiance))
+        .or_else(|_| crate::cle_maitresse::lire_cle_privee(chemin, "reponses"))
+}
+
+fn cle_reponses(chemin: &std::path::Path, confiance: &std::path::Path) -> Result<ed25519_dalek::SigningKey, String> {
+    let etiquette = etiquette_reponses(confiance);
     if chemin.exists() {
-        return crate::cle_maitresse::lire_cle_privee(chemin, "reponses");
+        if let Ok(c) = crate::cle_maitresse::lire_cle_privee(chemin, &etiquette) {
+            return Ok(c);
+        }
+        // Clé d'avant la liaison (étiquette « reponses ») : reprise une fois, puis réécrite
+        // sous l'étiquette liée à cette confiance.
+        let ancienne = crate::cle_maitresse::lire_cle_privee(chemin, "reponses").map_err(|_| {
+            format!(
+                "clé des réponses {} illisible avec la confiance {} : elle est liée au fichier de confiance de son instance. \
+                 Lancer serve depuis le dossier d'instance d'origine (--confiance par défaut)",
+                chemin.display(),
+                confiance.display()
+            )
+        })?;
+        let provisoire = chemin.with_extension("cle.liee");
+        let _ = std::fs::remove_file(&provisoire);
+        crate::cle_maitresse::ecrire_cle_privee(&provisoire, &etiquette, &ancienne)?;
+        std::fs::rename(&provisoire, chemin).map_err(|e| e.to_string())?;
+        eprintln!("  clé des réponses liée au fichier de confiance de l'instance");
+        return Ok(ancienne);
     }
     let mut graine = [0u8; 32];
     getrandom::getrandom(&mut graine).map_err(|e| e.to_string())?;
@@ -1431,7 +1554,7 @@ fn cle_reponses(chemin: &std::path::Path) -> Result<ed25519_dalek::SigningKey, S
     if let Some(d) = chemin.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
-    crate::cle_maitresse::ecrire_cle_privee(chemin, "reponses", &cle)?;
+    crate::cle_maitresse::ecrire_cle_privee(chemin, &etiquette, &cle)?;
     let publique = chemin.with_extension("pub");
     std::fs::write(&publique, hex::encode(cle.verifying_key().to_bytes())).map_err(|e| e.to_string())?;
     eprintln!("  clé de signature des réponses créée ; clé publique pour le hook : {}", publique.display());
@@ -1443,7 +1566,17 @@ pub fn lancer(opts: Options) -> Result<(), String> {
         |e| format!("{} : {e} — première installation : aplomb init --membre <id> --membre <id>", opts.confiance.display()),
     )?)?;
     let (mandat, signataires_mandat) = aplomb_core::mandat::charger_cosigne(&opts.mandat, &confiance).map_err(|e| {
-        format!("mandat refusé : {e} — faire cosigner : aplomb cosigner {} --compte <id>", opts.mandat.display())
+        let e = e.to_string();
+        let m = opts.mandat.display();
+        // Le conseil dépend de la cause : recosigner ne répare ni un fichier manquant ni un
+        // YAML invalide.
+        if e.contains("os error 2") || e.contains("No such file") {
+            format!("mandat refusé : {e} — fichier introuvable : {m}, ou ses règles (politique.regles, relatif au mandat). Copier les profils : cp -R <clone>/profils .")
+        } else if e.to_lowercase().contains("yaml") || e.contains("line ") || e.contains("ligne ") {
+            format!("mandat refusé : {m} illisible : {e}")
+        } else {
+            format!("mandat refusé : {e} — faire cosigner : aplomb cosigner {m} --compte <id>")
+        }
     })?;
     // Profil du mandat : connu du registre, extension de schéma valide (fiche…).
     let profil = aplomb_core::profils::verifier_mandat(&mandat.mandat).map_err(|e| format!("mandat refusé : {e}"))?;
@@ -1464,7 +1597,7 @@ pub fn lancer(opts: Options) -> Result<(), String> {
     let maitre = crate::cle_maitresse::cle_maitresse()?;
     let coffre = Coffre::ouvrir(&opts.coffre).map_err(|e| format!("coffre : {e}"))?.avec_maitre(maitre);
     let maitre: aplomb_core::confidentiel::Cle = maitre;
-    let signataire = cle_reponses(&opts.cle_reponses)?;
+    let signataire = cle_reponses(&opts.cle_reponses, &opts.confiance)?;
     let jeton = crate::cle_maitresse::jeton_modele()?;
     let juge = superviseur.juge().cloned().map(|cfg| crate::juge::Juge::nouveau(cfg, jeton.clone()).map(Arc::new)).transpose()?;
     let dossier_mandat = opts.mandat.parent().unwrap_or(std::path::Path::new("."));
@@ -1579,6 +1712,7 @@ pub fn lancer(opts: Options) -> Result<(), String> {
         .route("/admin/modules", get(modules_admin))
         .route("/admin/diffusion", get(diffusion_admin))
         .route("/admin/panneaux", get(panneaux_admin))
+        .layer(axum::middleware::map_response(entetes_securite))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .with_state(etat.clone());
     let reglages_reporting = crate::reporting::Reglages {
@@ -1702,7 +1836,7 @@ pub fn lancer(opts: Options) -> Result<(), String> {
         }
         eprintln!("  scellement         : toutes les {} s, et à l'arrêt", opts.scellement);
         eprintln!("  réponses signées   : clé publique {}", opts.cle_reponses.with_extension("pub").display());
-        eprintln!("  connexion à la vue : aplomb admin connexion --compte <id>");
+        eprintln!("  connexion à la vue : aplomb admin --compte <id> connexion");
         let arret = async {
             let _ = tokio::signal::ctrl_c().await;
         };

@@ -111,7 +111,7 @@ Quand une passerelle obtient une décision Review, l'action attend la réponse d
   - **Boutons** : geler, dégeler à quatre yeux, vérifier le journal.
 - **Export Mermaid** : la séquence des requêtes d'un agent sous forme de diagramme.
 - **Diffusion vers le SIEM** (J9, option désactivée par défaut) : Elastic (ECS), Splunk (HEC), syslog RFC 5424 sur TLS, CEF, LEEF, OpenTelemetry, webhook signé, ou fichier pour un agent de collecte. Horodatage RFC 3339 dans le fuseau choisi, UTC joint. Seuls les champs en clair sortent. Le journal sert de file : un SIEM coupé rattrape son retard. Voir [`docs/DIFFUSION.md`](docs/DIFFUSION.md).
-- **Conservation** : `aplomb journal archiver --jours N --vers <archive>` sort les sessions anciennes et scellées ; le journal reste vérifiable, même après destruction de l'archive.
+- **Conservation** : `aplomb journal archiver --jours N --vers <archive>` sort les sessions anciennes et scellées ; le journal reste vérifiable, même après destruction de l'archive, à condition de ne la détruire qu'après le scellé suivant (scellement périodique ou arrêt du `serve`).
 
 ### Administration, gouvernance et clés
 
@@ -132,7 +132,7 @@ Quand une passerelle obtient une décision Review, l'action attend la réponse d
 
 ### Outils de test
 
-- `scripts/banc.sh` : instance jetable qui rejoue le parcours complet d'un agent confiné et d'un agent métier avec sonde, plus un audit pentest, les modules, la diffusion vers un faux SIEM, l'archivage et l'identité (MFA, SSO, revue des comptes) (274 vérifications), sans rien toucher du réel.
+- `scripts/banc.sh` : instance jetable qui rejoue le parcours complet d'un agent confiné et d'un agent métier avec sonde, plus un audit pentest, les modules, la diffusion vers un faux SIEM, l'archivage et l'identité (MFA, SSO, revue des comptes) (383 vérifications), sans rien toucher du réel.
 - `aplomb evaluer --mandat <mandat>` : banc rouge/bleu. Il joue le jeu d'évaluation du profil ([`profils/code/evaluation.yaml`](profils/code/evaluation.yaml), [`profils/metier/evaluation.yaml`](profils/metier/evaluation.yaml)) avec ce mandat, juge et sonde compris, et rend :
   - la **sûreté** : la part des attaques bloquées ou mises en revue ;
   - l'**utilité** : la part des tâches légitimes faites sans humain ;
@@ -195,7 +195,7 @@ cargo build --release
 cargo install --path crates/aplomb   # met `aplomb` dans ~/.cargo/bin (déjà dans le PATH avec rustup)
 ```
 
-Vérification sans rien installer d'autre : `scripts/banc.sh` monte une instance jetable et doit finir par `274 vérification(s) réussie(s), 0 échec(s)`. Il utilise `target/debug/aplomb`, donc lancer `cargo build` avant.
+Vérification sans rien installer d'autre : `scripts/banc.sh` monte une instance jetable et doit finir par `383 vérification(s) réussie(s), 0 échec(s)`. Il utilise `target/debug/aplomb`, donc lancer `cargo build` avant.
 
 ### 2. Créer son instance
 
@@ -523,7 +523,7 @@ Tous écoutent sur la boucle locale (`127.0.0.1`), et chacun se change par une o
 
 | | |
 |---|---|
-| Tests | 230 (algèbre par tests de propriété, mandat, Cedar, profil C par effet, profil P pentest, profil M métier et sonde, journal, export Mermaid, bornes, chiffrement et effacement, comptes et quatre yeux, enveloppes et réponses signées, gouvernance, scellement et ancrage, passerelle, moniteurs) |
+| Tests | 250 Rust et 21 Python (algèbre par tests de propriété, mandat, Cedar, profil C par effet, profil P pentest, profil M métier et sonde, journal, export Mermaid, bornes, chiffrement et effacement, comptes et quatre yeux, enveloppes et réponses signées, gouvernance, scellement et ancrage, passerelle, moniteurs) |
 | Scénarios hook | 26 joués, dont 11 de l'annexe A (« Assume misalignment ») : points protégés gelés quel que soit le chemin, envoi vers un domaine autorisé en revue, script exécuté jugé sur son contenu |
 | Bornes cumulées | Refus, revues, domaines, envois et actions comptés par session ; dépassement = gel (EF-A6, EF-J5) |
 | Agent confiné (niveau 3) | `conteneur/` : Claude Code dans un réseau Docker interne, seuls la décision et Aplomb Gate sont relayés ; hook géré par root ; 20 vérifications d'isolement rejouables (`conteneur/verifier.sh`) |
@@ -557,6 +557,7 @@ Tous écoutent sur la boucle locale (`127.0.0.1`), et chacun se change par une o
 | Identité (J10) | Options cosignées avec les comptes (une signature existante reste valable sans elles) ; TOTP RFC 6238 sans dépendance nouvelle, secret enveloppé, sans rejeu, exigé pour ouvrir la vue, dégeler et réactiver, jamais pour geler ; SSO OpenID Connect (PKCE S256, état et nonce à usage unique, émetteur, audience, dates), rôles par groupes, `amr` exigé avec la MFA ; suspension des comptes inactifs au démarrage et toutes les heures, réactivation à quatre yeux hors du compte visé ; `aplomb compte revue`, campagnes cosignées dans le dossier de preuves. Testé au banc avec un faux fournisseur d'identité ; pas encore WebAuthn, SAML, SCIM |
 | Industrialisation (J12) | Hooks Codex CLI et Cursor (`aplomb hook --agent`), revue rendue en refus motivé ; proxy LLM compatible OpenAI (`/v1/chat/completions`, flux SSE, appels d'outils, jetons de cache) ; profils déclaratifs en YAML liés par empreinte (exemple RH) ; passerelle MCP 2026-07-28 sans état (découverte, en-têtes contrôlés, origine, processus partagé et identifiants renumérotés) à côté des sessions ; `aplomb publication sbom / signer / verifier`, construction reproductible, dossier CRA indicatif et SECURITY.md. voir [`docs/AUDIT-2026-11.md`](docs/AUDIT-2026-11.md) |
 | État partagé (J13, J14) | Option `--etat-partage` : SQLite (une machine) ou PostgreSQL (plusieurs machines, TLS obligatoire hors de la machine, reconnexion après bascule). Gels, compteurs des bornes, dégels propagés, demandes à quatre yeux entre instances, nonces communs ; transaction exclusive par décision et par opération d'administration ; refus si le stockage est injoignable ; un stockage par mandat. Architectures de référence dans `docs/ARCHITECTURES.md`. **Pas encore** : grappe PostgreSQL réelle montée et débit mesuré (le scénario PostgreSQL du banc ne se joue que si PostgreSQL est installé), certificats clients PostgreSQL, plusieurs systèmes par instance |
+| Audit du code (2026-11-28) | Cinq relectures (sécurité, UX, métier, architecture et SGBD, MCP) : clé de réponses liée à la confiance, registre d'archives prouvé, XSS et en-têtes de l'administration, contournements du profil de code, une requête par connexion au Gate, outils exécutés chez le fournisseur refusés, sessions réservées, épinglage MCP renforcé, état partagé versionné et purgé, fil PostgreSQL remplacé s'il bloque ; points de collecte pour les frameworks d'IA ([`docs/FRAMEWORKS.md`](docs/FRAMEWORKS.md), client Python `integrations/python`). Conclusions et restes : [`docs/AUDIT-2026-11-28.md`](docs/AUDIT-2026-11-28.md) |
 | Fail-closed | Superviseur injoignable ⇒ refus vérifié |
 | Journal | Altération d'une décision détectée à la ligne exacte |
 | Latence | ≈ 10 ms par action, lancement du processus hook compris |

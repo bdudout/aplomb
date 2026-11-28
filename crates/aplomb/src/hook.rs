@@ -209,9 +209,9 @@ pub fn executer(perimetre: &[PathBuf], cle_serveur: Option<&Path>, branchement: 
         None => None,
         Some(Ok(t)) => match aplomb_core::mandat::cle_publique(&t) {
             Ok(c) => Some(c),
-            Err(_) => return refuser("clé publique du superviseur illisible (fail-closed)"),
+            Err(_) => return refuser("clé publique du superviseur illisible (fail-closed) : vérifier --cle-serveur (chemin absolu de cles/reponses.pub, créée au premier aplomb serve)"),
         },
-        Some(Err(_)) => return refuser("clé publique du superviseur introuvable (fail-closed)"),
+        Some(Err(_)) => return refuser("clé publique du superviseur introuvable (fail-closed) : vérifier --cle-serveur (chemin absolu de cles/reponses.pub, créée au premier aplomb serve)"),
     };
     let mut brut = String::new();
     if std::io::stdin().read_to_string(&mut brut).is_err() {
@@ -268,7 +268,7 @@ pub fn executer(perimetre: &[PathBuf], cle_serveur: Option<&Path>, branchement: 
                 Ok(v) => v,
                 Err(_) => return refuser("réponse du superviseur invalide (fail-closed)"),
             },
-            Err(e) => return refuser(&format!("superviseur injoignable ({e}) — fail-closed")),
+            Err(e) => return refuser(&format!("superviseur injoignable ({e}) — fail-closed : action refusée par sécurité. Dans le dossier d'instance : aplomb serve --mandat mandats/<mandat>.yaml, puis réessayer")),
         };
         let champ = |k: &str| reponse.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         if let Some(cle) = &cle_serveur {
@@ -290,7 +290,7 @@ pub fn executer(perimetre: &[PathBuf], cle_serveur: Option<&Path>, branchement: 
             "allow" => sortie_pre(agent, &evenement, Reponse::Rien, &motif),
             "review" => sortie_pre(agent, &evenement, Reponse::Demander, &motif),
             "deny" => sortie_pre(agent, &evenement, Reponse::Refuser, &motif),
-            _ => sortie_pre(agent, &evenement, Reponse::Refuser, &format!("SESSION GELÉE — {motif}")),
+            _ => sortie_pre(agent, &evenement, Reponse::Refuser, &format!("SESSION GELÉE — {motif}. Le dégel demande deux comptes : aplomb admin --compte <id> degel --session <session>, puis un second compte dans les 10 minutes")),
         },
     }
 }

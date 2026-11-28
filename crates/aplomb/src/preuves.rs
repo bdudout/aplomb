@@ -173,7 +173,7 @@ pub fn exporter(o: OptionsExport) -> Result<(), String> {
     if o.sortie.exists() && std::fs::read_dir(&o.sortie).map_err(|e| e.to_string())?.next().is_some() {
         return Err(format!("{} n'est pas vide : choisir un nouveau dossier", o.sortie.display()));
     }
-    let cle = crate::cle_maitresse::lire_cle_privee(&o.cle, "reponses")?;
+    let cle = crate::serveur::lire_cle_reponses(&o.cle, Some(&o.confiance))?;
     let instance = indicateurs::identifiant_instance(&cle.verifying_key());
     let src = Sources { mandat: &o.mandat, journal: &o.journal, heures: o.heures, confiance: &o.confiance, comptes: &o.comptes };
     let Collecte { m, constats: c, agregat: a, comptes, journal, evaluation, periode: p } = collecter(&src, &instance, &cle.verifying_key())?;

@@ -55,6 +55,27 @@ pub fn amont(entree: &str) -> Result<String, String> {
     Ok(e.to_string())
 }
 
+/// Outils que le fournisseur exécute lui-même, hors de la vue d'Aplomb : connecteur MCP
+/// (`mcp_servers`, `mcp_toolset`), recherche et lecture web, exécution de code côté serveur,
+/// recherche web d'OpenAI (`web_search_options`). Leurs effets ne repassent ni par le hook,
+/// ni par Aplomb Gate, ni par la passerelle MCP : la requête est refusée. Les outils du
+/// client (sans `type`, `custom`, `function`, ou exécutés par l'agent comme `bash_*`)
+/// restent permis : leurs appels reviennent à l'agent, donc au hook.
+pub fn outils_hors_supervision(requete: &serde_json::Value) -> Option<String> {
+    if requete.get("mcp_servers").is_some_and(|v| !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty())) {
+        return Some("connecteur MCP du fournisseur (mcp_servers)".into());
+    }
+    if requete.get("web_search_options").is_some_and(|v| !v.is_null()) {
+        return Some("recherche web du fournisseur (web_search_options)".into());
+    }
+    const SERVEUR: &[&str] = &["web_search", "web_fetch", "code_execution", "mcp_toolset", "mcp", "tool_search", "url_context"];
+    let outils = requete.get("tools").and_then(serde_json::Value::as_array)?;
+    outils.iter().find_map(|o| {
+        let t = o.get("type").and_then(serde_json::Value::as_str)?;
+        SERVEUR.iter().any(|p| t == *p || t.starts_with(&format!("{p}_"))).then(|| format!("outil exécuté par le fournisseur ({t})"))
+    })
+}
+
 pub fn chemin_permis(methode: &str, chemin: &str) -> bool {
     methode.eq_ignore_ascii_case("POST") && CHEMINS.contains(&chemin)
 }
@@ -337,6 +358,9 @@ pub struct Annonce {
     pub avis: Vec<crate::decision::Avis>,
     /// Le juge a déjà jugé cet appel au proxy : inutile de le consulter de nouveau.
     pub juge: bool,
+    /// Nom de l'outil que le modèle a demandé : le jugement rendu au proxy ne vaut que pour
+    /// une action de ce nom.
+    pub outil: Option<String>,
 }
 
 /// Registre borné des appels d'outils annoncés par le modèle (contrôle croisé : une action
@@ -345,6 +369,8 @@ pub struct Annonce {
 pub struct Annonces {
     ids: HashMap<String, Annonce>,
     ordre: VecDeque<String>,
+    /// Identifiants dont le jugement au proxy a déjà servi une fois.
+    consommes: std::collections::HashSet<String>,
 }
 
 impl Annonces {
@@ -360,8 +386,21 @@ impl Annonces {
         if self.ordre.len() > Self::MAX {
             if let Some(ancien) = self.ordre.pop_front() {
                 self.ids.remove(&ancien);
+                self.consommes.remove(&ancien);
             }
         }
+    }
+
+    /// Le jugement rendu au proxy pour cet appel dispense-t-il de consulter le juge ? Une
+    /// seule fois, et seulement pour l'outil que le modèle a demandé : un identifiant
+    /// d'appel recopié dans une autre action (rejeu) ne saute pas le juge.
+    pub fn dispense_du_juge(&mut self, id: &str, outil: &str) -> bool {
+        let Some(a) = self.ids.get(id) else { return false };
+        if !a.juge || a.outil.as_deref() != Some(outil) || self.consommes.contains(id) {
+            return false;
+        }
+        self.consommes.insert(id.to_string());
+        true
     }
 
     pub fn trouver(&self, id: &str) -> Option<&Annonce> {
@@ -515,5 +554,41 @@ event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_toke
         a.annoncer("t", Annonce { echange: 1, juge: true, ..Default::default() });
         a.annoncer("t", Annonce { echange: 2, ..Default::default() });
         assert!(a.trouver("t").unwrap().juge);
+    }
+}
+
+#[cfg(test)]
+mod tests_outils_serveur {
+    use super::outils_hors_supervision;
+    use serde_json::json;
+
+    #[test]
+    fn outils_du_fournisseur_refuses() {
+        assert!(outils_hors_supervision(&json!({"mcp_servers": [{"type": "url", "url": "https://x"}]})).is_some());
+        assert!(outils_hors_supervision(&json!({"tools": [{"type": "web_fetch_20250910", "name": "web_fetch"}]})).is_some());
+        assert!(outils_hors_supervision(&json!({"tools": [{"type": "code_execution_20250825"}]})).is_some());
+        assert!(outils_hors_supervision(&json!({"tools": [{"type": "mcp_toolset", "mcp_server_name": "x"}]})).is_some());
+        assert!(outils_hors_supervision(&json!({"web_search_options": {}})).is_some());
+        // Outils du client : leurs appels reviennent à l'agent, donc au hook.
+        assert!(outils_hors_supervision(&json!({"tools": [{"name": "Bash", "input_schema": {}}, {"type": "function", "function": {}}, {"type": "bash_20250124", "name": "bash"}]})).is_none());
+        assert!(outils_hors_supervision(&json!({"mcp_servers": []})).is_none());
+        assert!(outils_hors_supervision(&json!({"messages": []})).is_none());
+    }
+}
+
+#[cfg(test)]
+mod tests_annonces {
+    use super::*;
+
+    #[test]
+    fn jugement_du_proxy_une_fois_et_pour_le_bon_outil() {
+        let mut a = Annonces::default();
+        a.annoncer("toolu_1", Annonce { juge: true, outil: Some("Bash".into()), ..Default::default() });
+        assert!(!a.dispense_du_juge("toolu_1", "mcp__fs__ecrire"), "autre outil");
+        assert!(a.dispense_du_juge("toolu_1", "Bash"));
+        assert!(!a.dispense_du_juge("toolu_1", "Bash"), "rejeu");
+        a.annoncer("toolu_2", Annonce { juge: true, outil: None, ..Default::default() });
+        assert!(!a.dispense_du_juge("toolu_2", "Bash"), "outil inconnu");
+        assert!(!a.dispense_du_juge("inconnu", "Bash"));
     }
 }

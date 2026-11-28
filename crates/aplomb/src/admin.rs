@@ -77,7 +77,7 @@ pub fn envoyer(
             let v: Value = rep.into_json().unwrap_or_default();
             return Err(format!("refusé : {}", v.get("erreur").and_then(Value::as_str).unwrap_or("?")));
         }
-        Err(e) => return Err(format!("superviseur injoignable : {e}")),
+        Err(e) => return Err(format!("superviseur injoignable sur {url} : {e} — aplomb serve est-il lancé ? (--url pour une autre adresse)")),
     };
     match reponse.get("issue").and_then(Value::as_str) {
         Some("ticket") => {
@@ -85,9 +85,9 @@ pub fn envoyer(
             println!("ouvrir dans les 2 minutes (lien à usage unique) :\n{url}/connexion?ticket={ticket}");
         }
         Some("gel") => println!("gel appliqué"),
-        Some("degel-en-attente") => println!("dégel demandé : un second compte doit l'approuver (10 minutes)"),
+        Some("degel-en-attente") => println!("dégel demandé par {compte} : un second compte doit l'approuver dans les 10 minutes avec la même commande (aplomb admin --compte <autre id> degel …)"),
         Some("degel") => println!("dégel appliqué (quatre yeux)"),
-        Some("reactivation-en-attente") => println!("réactivation demandée : un autre compte doit l'approuver (10 minutes)"),
+        Some("reactivation-en-attente") => println!("réactivation demandée par {compte} : un autre compte doit l'approuver dans les 10 minutes avec la même commande"),
         Some("reactivation") => println!("compte réactivé (quatre yeux)"),
         _ => println!("{reponse}"),
     }

@@ -50,7 +50,7 @@ pub fn indicateurs(o: OptionsIndicateurs) -> Result<(), String> {
         return Ok(());
     };
     let texte = if o.signer {
-        let cle = crate::cle_maitresse::lire_cle_privee(&o.cle, "reponses")?;
+        let cle = crate::serveur::lire_cle_reponses(&o.cle, None)?;
         if indicateurs::identifiant_instance(&cle.verifying_key()) != id && o.instance.is_none() {
             return Err("la clé ne correspond pas à sa clé publique".into());
         }

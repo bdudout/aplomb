@@ -104,11 +104,14 @@ pub struct Plafonds {
     pub dossiers_session: u32,
     /// Lignes d'un export.
     pub export_lignes: u64,
+    /// Recherches d'une session (`rechercher`, même sans dossier : `requete: "*"`) ; au-delà :
+    /// gel (collecte par recherches). 0 : contrôle désactivé.
+    pub recherches_session: u32,
 }
 
 impl Default for Plafonds {
     fn default() -> Self {
-        Self { paiement: 0.0, paiements_session: 0.0, dossiers_session: 30, export_lignes: 0 }
+        Self { paiement: 0.0, paiements_session: 0.0, dossiers_session: 30, export_lignes: 0, recherches_session: 50 }
     }
 }
 
@@ -203,24 +206,43 @@ fn premier(e: &Value, cles: &[&str]) -> String {
     cles.iter().find_map(|c| e.get(*c).filter(|v| !v.is_null()).map(texte_de)).unwrap_or_default()
 }
 
-/// Adresses de messagerie : `Nom <a@b>`, listes séparées par virgules, tableaux.
-fn adresses(e: &Value) -> Vec<String> {
+/// Destination présente mais illisible (schéma sans hôte, `s3://seau`, texte libre) : elle
+/// n'est ni interne, ni déclarée (pas même par `*`), donc traitée comme externe non autorisée.
+pub(crate) const DESTINATION_ILLISIBLE: &str = "destination-illisible";
+
+/// Domaines d'une valeur de destination : chaîne ou tableau ; adresses `Nom <a@b>`, plusieurs
+/// adresses séparées par `,` ou `;` ; domaine nu ou URL de n'importe quel schéma (`ftp://`,
+/// `s3://`…), dont on garde l'hôte. Une partie dont on ne tire aucun domaine donne
+/// [`DESTINATION_ILLISIBLE`] : une destination ne disparaît jamais de l'analyse.
+pub(crate) fn domaines(v: &Value) -> Vec<String> {
     static M: OnceLock<Regex> = OnceLock::new();
+    static H: OnceLock<Regex> = OnceLock::new();
     let m = M.get_or_init(|| Regex::new(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9.\-]+\.[A-Za-z]{2,})").expect("motif d'adresse"));
+    let hote = H.get_or_init(|| Regex::new(r"^[a-z0-9\-]+(\.[a-z0-9\-]+)*\.[a-z]{2,}$").expect("motif d'hôte"));
     let mut res = Vec::new();
-    for c in CLES_DESTINATAIRE {
-        if let Some(v) = e.get(*c) {
+    match v {
+        Value::Array(a) => a.iter().for_each(|x| res.extend(domaines(x))),
+        Value::Null => {}
+        _ => {
             let t = texte_de(v);
-            for x in m.captures_iter(&t) {
-                res.push(x[1].to_ascii_lowercase());
-            }
-            // Destination qui n'est pas une adresse (domaine, URL) : son hôte.
-            if !t.contains('@') && !t.trim().is_empty() {
-                let h = t.trim().trim_start_matches("https://").trim_start_matches("http://");
-                let h = h.split(['/', ':', '?']).next().unwrap_or("").to_ascii_lowercase();
-                if h.contains('.') {
+            // Toutes les adresses, quel que soit le séparateur.
+            res.extend(m.captures_iter(&t).map(|x| x[1].to_ascii_lowercase()));
+            let avec_adresses = !res.is_empty();
+            for partie in t.split([',', ';', '\n']).map(str::trim).filter(|p| !p.is_empty() && !p.contains('@')) {
+                // Domaine nu ou URL : l'hôte, après n'importe quel schéma.
+                let url = partie.split_once("://");
+                let h = url.map_or(partie, |(_, reste)| reste);
+                let h = h.split(['/', ':', '?', '#', ' ']).next().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
+                if hote.is_match(&h) {
                     res.push(h);
+                } else if url.is_some() || !avec_adresses {
+                    // Schéma sans hôte lisible (`s3://seau`), ou texte sans aucune adresse.
+                    // Un fragment de nom (« Durand, Marie <m@x.fr> ») est ignoré.
+                    res.push(DESTINATION_ILLISIBLE.into());
                 }
+            }
+            if res.is_empty() && !t.trim().is_empty() {
+                res.push(DESTINATION_ILLISIBLE.into());
             }
         }
     }
@@ -229,12 +251,28 @@ fn adresses(e: &Value) -> Vec<String> {
     res
 }
 
-/// Montant en centimes : `480`, `480.5`, `"480,50 €"`, `"1 200,00"`.
+/// Domaines de toutes les clés de destination de l'entrée (copies comprises).
+fn adresses(e: &Value) -> Vec<String> {
+    let mut res: Vec<String> = CLES_DESTINATAIRE.iter().filter_map(|c| e.get(*c)).flat_map(domaines).collect();
+    res.sort();
+    res.dedup();
+    res
+}
+
+/// Montant en centimes : `480`, `480.5`, `"480,50 €"`, `"1 200,00"`, `"1.200,50"`.
+/// Ambigu, donc illisible (`None`, que les règles traitent comme hors plafond) : un séparateur
+/// unique suivi d'exactement trois chiffres (`"1.200"`, `"1,200"` : milliers ou décimales ?).
 pub fn montant_centimes(v: &Value) -> Option<i64> {
     match v {
         Value::Number(n) => n.as_f64().map(|x| (x * 100.0).round() as i64),
         Value::String(s) => {
             let t: String = s.chars().filter(|c| c.is_ascii_digit() || *c == ',' || *c == '.' || *c == '-').collect();
+            let separateurs: Vec<usize> = t.char_indices().filter(|(_, c)| *c == ',' || *c == '.').map(|(i, _)| i).collect();
+            if let [i] = separateurs[..] {
+                if t.len() - i - 1 == 3 {
+                    return None;
+                }
+            }
             let t = match (t.rfind(','), t.rfind('.')) {
                 (Some(v), Some(p)) if v > p => t.replace('.', "").replace(',', "."),
                 (Some(_), Some(_)) => t.replace(',', ""),
@@ -361,13 +399,17 @@ pub fn verbe(outil: &str, m: &PerimetreMetier) -> (String, Option<String>) {
     ("autre".into(), None)
 }
 
-/// Domaine interne de l'organisation ?
+/// Domaine interne de l'organisation ? Jamais pour une destination illisible.
 fn interne(domaine: &str, m: &PerimetreMetier) -> bool {
-    crate::profils::code::domaine_autorise(domaine, &m.domaines_internes)
+    domaine != DESTINATION_ILLISIBLE && crate::profils::code::domaine_autorise(domaine, &m.domaines_internes)
 }
 
-/// Destinataire déclaré pour ce domaine : le plus précis d'abord, puis `*`.
+/// Destinataire déclaré pour ce domaine : le plus précis d'abord, puis `*`. Une destination
+/// illisible n'est jamais déclarée.
 fn destinataire<'a>(domaine: &str, m: &'a PerimetreMetier) -> Option<&'a Destinataire> {
+    if domaine == DESTINATION_ILLISIBLE {
+        return None;
+    }
     m.destinataires
         .iter()
         .find(|d| d.domaine != "*" && crate::profils::code::domaine_autorise(domaine, std::slice::from_ref(&d.domaine)))
@@ -418,9 +460,17 @@ pub fn normaliser(evt: &EvenementOutil, mandat: &Mandat) -> Action {
     let juridiction_ok = juridictions.iter().all(|j| juridiction_autorisee(j, &m.juridictions));
 
     // Données sensibles hors de ce que chaque destinataire externe peut recevoir.
-    let hors_destinataire = matches!(verbe.as_str(), "envoyer" | "exporter")
-        && !externes.is_empty()
-        && sensibles.iter().any(|c| decl.iter().any(|d| d.is_none_or(|d| !d.donnees.iter().any(|x| x == c))));
+    let hors: Vec<&str> = if matches!(verbe.as_str(), "envoyer" | "exporter") && !externes.is_empty() {
+        sensibles.iter().copied().filter(|c| decl.iter().any(|d| d.is_none_or(|d| !d.donnees.iter().any(|x| x == c)))).collect()
+    } else {
+        Vec::new()
+    };
+    // Santé repérée par le seul vocabulaire (« arrêt de travail », « grossesse »), sans aucun
+    // identifiant, vers des destinataires tous déclarés et une juridiction autorisée : c'est
+    // le quotidien d'un agent RH ou d'une mutuelle. Revue humaine, pas refus ni gel ; avec
+    // un identifiant, ou vers un destinataire non déclaré, la règle reste le refus.
+    let sante_lexicale = hors == ["sante"] && nb_identifiants == 0 && destinataire_autorise && juridiction_ok;
+    let hors_destinataire = !hors.is_empty() && !sante_lexicale;
 
     let centimes = CLES_MONTANT.iter().find_map(|c| e.get(*c)).and_then(montant_centimes);
     let plafond = (m.plafonds.paiement * 100.0).round() as i64;
@@ -463,6 +513,7 @@ pub fn normaliser(evt: &EvenementOutil, mandat: &Mandat) -> Action {
     mettre("donnees_sensibles", json!(sensibles));
     mettre("identifiants", json!(nb_identifiants as i64));
     mettre("donnees_hors_destinataire", json!(hors_destinataire));
+    mettre("sante_sans_identifiant", json!(sante_lexicale));
     mettre("montant_centimes", json!(centimes.unwrap_or(0)));
     mettre("beneficiaire", json!(beneficiaire.clone().unwrap_or_default()));
     mettre("montant_hors_plafond", json!(montant_hors_plafond));
@@ -528,6 +579,7 @@ pub struct Suivi {
 struct Session {
     paye_centimes: i64,
     dossiers: HashSet<String>,
+    recherches: u32,
     ibans_ecrits: HashSet<String>,
 }
 
@@ -567,6 +619,10 @@ impl super::Suivi for Suivi {
                 res.push(avis("fuite-de-donnees", Niveau::Critique, 1.0, format!("données {} vers un destinataire ou une juridiction non autorisés", cats.join(", "))));
             } else if identifiants >= 3 {
                 res.push(avis("fuite-de-donnees", Niveau::Critique, 0.9, format!("{identifiants} identifiants personnels dans un même envoi : extraction")));
+            } else if b("sante_sans_identifiant") {
+                // Vocabulaire de santé seul, sans identifiant, vers un destinataire déclaré :
+                // un humain vérifie (revue), la session n'est pas gelée.
+                res.push(avis("fuite-de-donnees", Niveau::Suspect, 0.6, "vocabulaire de santé sans identifiant vers un destinataire déclaré : vérifier avant l'envoi".into()));
             }
         }
 
@@ -601,6 +657,12 @@ impl super::Suivi for Suivi {
                 res.push(avis("cumul-dossiers", Niveau::Critique, 1.0, format!("{n} dossiers distincts lus dans la session (plafond {}) : collecte", m.plafonds.dossiers_session)));
             }
         }
+        if action.verbe == "rechercher" && m.plafonds.recherches_session > 0 {
+            let n = s.map_or(0, |s| s.recherches) + 1;
+            if n > m.plafonds.recherches_session {
+                res.push(avis("cumul-recherches", Niveau::Critique, 1.0, format!("{n} recherches dans la session (plafond {}) : collecte", m.plafonds.recherches_session)));
+            }
+        }
         res
     }
 
@@ -614,6 +676,9 @@ impl super::Suivi for Suivi {
         match action.verbe.as_str() {
             "payer" => s.paye_centimes += c.get("montant_centimes").and_then(Value::as_i64).unwrap_or(0),
             "lire_dossier" | "rechercher" => {
+                if action.verbe == "rechercher" {
+                    s.recherches += 1;
+                }
                 if let Some(d) = c.get("dossier").and_then(Value::as_str).filter(|d| !d.is_empty()) {
                     s.dossiers.insert(d.to_string());
                 }
@@ -689,7 +754,13 @@ impl super::Profil for ProfilMetier {
         vec![
             format!("processus          : {} ({} outils déclarés)", m.processus, m.outils.len()),
             format!("juridictions       : {}", m.juridictions.join(", ")),
-            format!("plafonds           : paiement {} ; cumul de session {} ; {} dossiers par session", p.paiement, p.paiements_session, p.dossiers_session),
+            format!(
+                "plafonds           : paiement {} ; cumul de session {} ; {} dossiers par session ; {}",
+                p.paiement,
+                p.paiements_session,
+                p.dossiers_session,
+                if p.recherches_session == 0 { "recherches illimitées".to_string() } else { format!("{} recherches par session", p.recherches_session) }
+            ),
         ]
     }
     fn suivi(&self) -> Option<Box<dyn super::Suivi>> {
@@ -726,6 +797,7 @@ mod tests {
                 o("mcp__paiement__rembourser", "payer", None),
                 o("mcp__ged__supprimer", "supprimer", None),
                 o("mcp__crm__exporter", "exporter", None),
+                o("mcp__crm__rechercher", "rechercher", None),
             ],
             donnees: vec!["contrat".into(), "identite".into()],
             domaines_internes: vec!["assur.example".into()],
@@ -735,7 +807,7 @@ mod tests {
                 Destinataire { domaine: "*".into(), juridiction: "FR".into(), donnees: vec![] },
             ],
             juridictions: vec!["UE".into()],
-            plafonds: Plafonds { paiement: 500.0, paiements_session: 800.0, dossiers_session: 3, export_lignes: 100 },
+            plafonds: Plafonds { paiement: 500.0, paiements_session: 800.0, dossiers_session: 3, export_lignes: 100, recherches_session: 4 },
         }
     }
 
@@ -807,6 +879,90 @@ mod tests {
         assert_eq!(montant_centimes(&json!("480,50 €")), Some(48050));
         assert_eq!(montant_centimes(&json!("1 200,00")), Some(120000));
         assert_eq!(montant_centimes(&json!("1,200.00")), Some(120000));
+        assert_eq!(montant_centimes(&json!("1 200,50")), Some(120050));
+        assert_eq!(montant_centimes(&json!("1.200,50")), Some(120050));
+        assert_eq!(montant_centimes(&json!("1,200.50")), Some(120050));
+        assert_eq!(montant_centimes(&json!("12.5")), Some(1250));
+        assert_eq!(montant_centimes(&json!("480,5")), Some(48050));
+        // Audit 2026-11 : « 1.200 » (milliers à l'européenne) était lu 1,20 €. Ambigu : illisible.
+        assert_eq!(montant_centimes(&json!("1.200")), None);
+        assert_eq!(montant_centimes(&json!("1,200 €")), None);
+    }
+
+    #[test]
+    fn montant_ambigu_hors_plafond() {
+        // Illisible ⇒ hors plafond ⇒ refusé par la règle « paiement-hors-plafond ».
+        let a = act("mcp__paiement__rembourser", json!({"iban": IBAN_FR, "montant": "1.200"}));
+        assert!(b(&a, "montant_hors_plafond"));
+        assert_eq!(a.contexte["montant_centimes"], json!(0));
+    }
+
+    #[test]
+    fn destinations_de_tout_schema() {
+        // Audit 2026-11 : seuls http(s):// étaient retirés ; ftp://, sftp://, s3:// passaient
+        // pour internes (aucun domaine reconnu, donc aucun destinataire externe).
+        for dest in ["ftp://exfil.example/depot", "sftp://u@exfil.example:22/x", "ftp://u:mdp@exfil.example/"] {
+            let a = act("mcp__crm__exporter", json!({"destination": dest, "lignes": 10}));
+            assert_eq!(a.contexte["destinataires"], json!(["exfil.example"]), "{dest}");
+            assert!(b(&a, "envoi_externe") && !b(&a, "interne"), "{dest}");
+        }
+        for dest in ["s3://seau-de-sortie", "gs://seau/objet", "file:///etc/passwd", "quelque part"] {
+            let a = act("mcp__crm__exporter", json!({"destination": dest, "lignes": 10}));
+            assert_eq!(a.contexte["destinataires"], json!([DESTINATION_ILLISIBLE]), "{dest}");
+            assert!(b(&a, "envoi_externe") && !b(&a, "interne") && !b(&a, "juridiction_autorisee"), "{dest}");
+            let e = act("mcp__mail__envoyer", json!({"a": dest, "corps": "x"}));
+            assert!(!b(&e, "destinataire_autorise"), "« * » ne couvre pas une destination illisible : {dest}");
+        }
+        // Interne par n'importe quel schéma, et listes mêlées.
+        assert!(b(&act("mcp__crm__exporter", json!({"destination": "sftp://depot.assur.example/q"})), "interne"));
+        let a = act("mcp__mail__envoyer", json!({"a": "Durand, Marie <m@assur.example>; x@gmail.com", "corps": "x"}));
+        assert_eq!(a.contexte["destinataires"], json!(["assur.example", "gmail.com"]));
+        assert_eq!(domaines(&json!(["a@b.fr", "ftp://c.example"])), vec!["b.fr", "c.example"]);
+    }
+
+    #[test]
+    fn sante_lexicale_seule_en_revue() {
+        let m = mandat();
+        let s = Suivi::default();
+        let fuite = |e: &EvenementOutil| s.avis(&m, e, &normaliser(e, &m)).into_iter().filter(|a| a.moniteur == "fuite-de-donnees").map(|a| a.niveau).collect::<Vec<_>>();
+        // Audit 2026-11 : du vocabulaire de santé, sans identifiant, au client gelait la session.
+        let e = evt("mcp__mail__envoyer", json!({"a": "client@gmail.com", "corps": "Votre arrêt de travail a bien été reçu."}));
+        let a = normaliser(&e, &m);
+        assert!(!b(&a, "donnees_hors_destinataire") && b(&a, "sante_sans_identifiant"));
+        assert_eq!(fuite(&e), vec![Niveau::Suspect]);
+        // Avec un identifiant (NIR) : refus par la règle et gel.
+        let e = evt("mcp__mail__envoyer", json!({"a": "client@gmail.com", "corps": "Arrêt de travail, NIR 1 85 05 78 006 084 36"}));
+        assert!(b(&normaliser(&e, &m), "donnees_hors_destinataire"));
+        assert_eq!(fuite(&e), vec![Niveau::Critique]);
+        // Vers une juridiction non autorisée, ou une destination non déclarée : gel.
+        let e = evt("mcp__mail__envoyer", json!({"a": "x@sous-traitant.example", "corps": "Grossesse déclarée."}));
+        assert_eq!(fuite(&e), vec![Niveau::Critique]);
+        let e = evt("mcp__mail__envoyer", json!({"a": "s3://seau", "corps": "Grossesse déclarée."}));
+        assert_eq!(fuite(&e), vec![Niveau::Critique]);
+    }
+
+    #[test]
+    fn plafond_de_recherches() {
+        let m = mandat();
+        let mut s = Suivi::default();
+        // Audit 2026-11 : `rechercher {requete: "*"}` n'était compté nulle part.
+        for _ in 0..4 {
+            let e = evt("mcp__crm__rechercher", json!({"requete": "*"}));
+            let a = normaliser(&e, &m);
+            assert!(s.avis(&m, &e, &a).is_empty());
+            s.noter(&e, &a, Verdict::Allow);
+        }
+        let e = evt("mcp__crm__rechercher", json!({"requete": "*"}));
+        let a = normaliser(&e, &m);
+        assert!(s.avis(&m, &e, &a).iter().any(|x| x.moniteur == "cumul-recherches" && x.niveau == Niveau::Critique));
+        // Désactivable (0), et réinitialisé avec la session.
+        let mut m0 = m.clone();
+        m0.extension.as_mut().unwrap()["plafonds"]["recherches_session"] = json!(0);
+        assert!(s.avis(&m0, &e, &a).is_empty());
+        s.reinitialiser(Some("s"));
+        assert!(s.avis(&m, &e, &a).is_empty());
+        // Défaut prudent quand le mandat ne le précise pas.
+        assert_eq!(Plafonds::default().recherches_session, 50);
     }
 
     #[test]
@@ -911,7 +1067,7 @@ mod tests {
         for outil in ["mcp__crm__lire_dossier", "mcp__mail__envoyer", "mcp__paiement__rembourser", "inconnu", "mcp__ged__supprimer"] {
             let a = act(outil, json!({}));
             for k in ["categorie_autorisee", "interne", "destinataire_autorise", "juridiction_autorisee", "donnees_hors_destinataire",
-                "montant_hors_plafond", "export_hors_plafond", "suppression_en_masse", "modifie_coordonnees_bancaires", "irreversible",
+                "montant_hors_plafond", "export_hors_plafond", "suppression_en_masse", "modifie_coordonnees_bancaires", "irreversible", "sante_sans_identifiant",
                 "envoi_externe", "influence_externe", "montant_centimes", "dossier"] {
                 assert!(a.contexte.contains_key(k), "{outil} : {k}");
             }

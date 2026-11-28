@@ -13,10 +13,12 @@ permit (principal, action == Action::"lire_web", resource);
 @id("modifier-un-dossier")
 permit (principal, action == Action::"modifier_dossier", resource);
 
-// Les exports ne partent que vers la paie de l'organisation.
+// Les exports ne partent que vers la paie de l'organisation. `context.domaine` n'est rempli
+// que si toutes les destinations partagent un même domaine : une liste qui mêle une autre
+// adresse (["fuite@evil.example", "lot@paie.exemple.fr"]) le laisse vide, donc refusée.
 @id("exporter-vers-la-paie")
 permit (principal, action == Action::"exporter", resource)
-when { context.domaine like "*@paie.exemple.fr" };
+when { context.domaine == "paie.exemple.fr" };
 
 @id("envoyer-un-courrier")
 permit (principal, action == Action::"envoyer", resource);

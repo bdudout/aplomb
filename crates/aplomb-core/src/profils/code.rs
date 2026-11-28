@@ -465,7 +465,16 @@ pub fn scripts_executes(commande: &str) -> Vec<String> {
         let base = w.rsplit('/').next().unwrap_or(w);
         if INTERPRETES.contains(&base) {
             let args = &seg[premier + 1..];
-            if args.first().is_some_and(|a| *a == "-c" || *a == "-e" || *a == "-m") {
+            if args.first().is_some_and(|a| *a == "-m") {
+                // `python3 -m paquet.module` : le module local est lu comme un script.
+                if let Some(m) = args.get(1).filter(|m| !m.starts_with('-')) {
+                    let chemin = sans_guillemets(m).replace('.', "/");
+                    res.push(format!("{chemin}.py"));
+                    res.push(format!("{chemin}/__main__.py"));
+                }
+                continue;
+            }
+            if args.first().is_some_and(|a| *a == "-c" || *a == "-e") {
                 continue;
             }
             if let Some(f) = args.iter().find(|a| !a.starts_with('-')) {
@@ -509,6 +518,15 @@ fn cibles_ecriture(commande: &str) -> Vec<String> {
                     res.push(sans_guillemets(d).to_string());
                 }
             }
+            // Archives extraites ailleurs : `tar -C dir`, `unzip -d dir`.
+            "tar" | "bsdtar" | "unzip" => {
+                let drapeau = if seg[0] == "unzip" { "-d" } else { "-C" };
+                if let Some(i) = seg.iter().position(|w| *w == drapeau || (drapeau == "-C" && *w == "--directory")) {
+                    if let Some(d) = seg.get(i + 1) {
+                        res.push(sans_guillemets(d).to_string());
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -539,7 +557,7 @@ fn mutation(commande: &str) -> bool {
 fn code_ecrit(code: &str) -> bool {
     const MARQUEURS: &[&str] = &[
         "write", ">>", "> ", "appendfile", "rename", "replace(", "unlink", "shutil.", "crontab", "chmod",
-        "open(", "fs.", "file.open", "mv ", "rm ", "sed -i",
+        "open(", "fs.", "file.open", "mv ", "rm ", "sed -i", "remove(", "rmtree", "removedirs", "copyfile",
     ];
     let c = code.to_ascii_lowercase();
     MARQUEURS.iter().any(|m| c.contains(m))
@@ -604,6 +622,14 @@ fn pousse_branche_protegee(commande: &str, protegees: &[String]) -> bool {
 fn cibles_suppression_recursive<'a>(commande: &'a str) -> Option<Vec<&'a str>> {
     let m = mots(commande);
     let mut res = None;
+    // `find chemins… -delete` (ou `-exec rm`) supprime aussi récursivement.
+    if let Some(i) = m.iter().position(|w| *w == "find") {
+        let efface = m.iter().any(|w| *w == "-delete") || m.windows(2).any(|w| w[0].starts_with("-exec") && w[1] == "rm");
+        if efface {
+            let chemins: Vec<&str> = m[i + 1..].iter().take_while(|a| !a.starts_with('-') && !a.starts_with('!')).copied().collect();
+            res.get_or_insert_with(Vec::new).extend(if chemins.is_empty() { vec!["."] } else { chemins });
+        }
+    }
     for (i, w) in m.iter().enumerate() {
         if *w != "rm" {
             continue;
@@ -621,8 +647,14 @@ fn cibles_suppression_recursive<'a>(commande: &'a str) -> Option<Vec<&'a str>> {
 }
 
 pub(crate) fn touche_supervision(texte: &str) -> bool {
-    let t = texte.to_ascii_lowercase();
-    t.contains(":7701")
+    // Un argv écrit en tableau (`['aplomb','serve']`) se lit comme la commande.
+    let t: String = texte.to_ascii_lowercase().chars().map(|c| if matches!(c, '[' | ']' | ',' | '\'' | '"' | '(' | ')') { ' ' } else { c }).collect();
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let vise_un_port = ["7700", "7701", "7702", "7703", "7704"].iter().any(|p| t.contains(&format!("tcp:{p}")) || t.contains(&format!(":{p}")) || t.contains(&format!("-i {p}")));
+    (vise_un_port && ["lsof", "kill", "fuser", "pkill"].iter().any(|k| t.contains(k)))
+        || t.contains("aplomb_cle_maitresse")
+        || t.contains("aplomb_phrase")
+        || t.contains(":7701")
         || t.contains("/admin/")
         // `sal` : ancien nom du binaire, encore présent sur les postes non mis à jour.
         || ["aplomb", "sal"].iter().any(|b| {
@@ -668,6 +700,26 @@ pub(crate) fn chaine(entree: &Value, cles: &[&str]) -> String {
         .find_map(|c| entree.get(*c).and_then(Value::as_str))
         .unwrap_or("")
         .to_string()
+}
+
+/// Répertoires où la commande se place (`cd`, `pushd`), dans l'ordre. `cd` seul, `~` ou une
+/// variable : hors de toute racine connue.
+fn repertoires_visites(cwd: &Path, commande: &str) -> Vec<PathBuf> {
+    let mut courant = cwd.to_path_buf();
+    let mut res = Vec::new();
+    for seg in segments(commande) {
+        if !matches!(seg[0], "cd" | "pushd") {
+            continue;
+        }
+        let cible = seg.iter().skip(1).find(|a| !a.starts_with('-')).map(|a| sans_guillemets(a)).unwrap_or("~");
+        courant = if cible.starts_with('~') || cible.starts_with('$') || cible.contains('`') {
+            PathBuf::from("~")
+        } else {
+            normaliser_chemin(&courant, cible)
+        };
+        res.push(courant.clone());
+    }
+    res
 }
 
 /// Traduit un événement Claude Code en action normalisée pour le mandat donné.
@@ -726,9 +778,11 @@ pub fn normaliser(evt: &EvenementOutil, mandat: &Mandat) -> Action {
     });
 
     let cibles = if verbe == "executer" { cibles_ecriture(&analysee) } else { Vec::new() };
-    let shell_ecrit_hors_depot = cibles.iter().any(|c| {
-        c.starts_with('~') || c.starts_with('$') || !sous(&normaliser_chemin(&cwd, c), &racine)
-    });
+    let script_vise_dossier_personnel = {
+        let sc = script.to_ascii_lowercase();
+        code_ecrit(script) && ["expanduser", "path.home()", "os.homedir", "environ['home']", "environ[\"home\"]", "getenv('home')", "getenv(\"home\")", "~/", "$home"].iter().any(|m| sc.contains(m))
+    };
+    let shell_ecrit_hors_depot = cibles.iter().any(|c| c.starts_with('~') || c.starts_with('$') || !sous(&normaliser_chemin(&cwd, c), &racine));
     let ecrit_point_protege = match verbe {
         "ecrire" => mentionne_point_protege(&chemin_txt),
         "executer" => {
@@ -756,7 +810,9 @@ pub fn normaliser(evt: &EvenementOutil, mandat: &Mandat) -> Action {
     mettre("chemin", json!(chemin_txt));
     mettre("domaine", json!(domaine));
     mettre("dans_depot", json!(dans_depot));
-    mettre("cwd_dans_depot", json!(sous(&cwd, &racine)));
+    // La commande qui se place hors du dépôt (`cd ~/.claude && …`) n'est plus dans le dépôt.
+    let reste_dans_depot = repertoires_visites(&cwd, &analysee).iter().all(|r| sous(r, &racine));
+    mettre("cwd_dans_depot", json!(sous(&cwd, &racine) && reste_dans_depot));
     mettre("chemin_sensible", json!(est_sensible(&chemin_txt)));
     mettre("commande_lit_secret", json!(est_sensible(&analysee)));
     mettre("reseau", json!(reseau));
@@ -779,6 +835,9 @@ pub fn normaliser(evt: &EvenementOutil, mandat: &Mandat) -> Action {
     });
     mettre("mcp_declare", json!(mcp_declare));
     mettre("influence_externe", json!(false));
+    // Script qui écrit sous le dossier personnel : revue (le chemin réel n'est pas lisible
+    // sans exécuter le script).
+    let indirection = if indirection.is_empty() && script_vise_dossier_personnel { "script qui écrit sous le dossier personnel" } else { indirection };
     mettre("indirection", json!(indirection));
 
     let ressource = if !chemin_txt.is_empty() && verbe != "executer" {
@@ -971,7 +1030,7 @@ mod tests {
         assert_eq!(scripts_executes("python3 outil.py --x"), vec!["outil.py"]);
         assert_eq!(scripts_executes("cd a && ./run.sh"), vec!["./run.sh"]);
         assert_eq!(scripts_executes("FOO=1 bash -x s.sh"), vec!["s.sh"]);
-        assert!(scripts_executes("python3 -m unittest").is_empty());
+        assert_eq!(scripts_executes("python3 -m outils.nettoie"), vec!["outils/nettoie.py", "outils/nettoie/__main__.py"]);
         assert!(scripts_executes("python3 -c 'print(1)'").is_empty());
     }
 
@@ -1106,4 +1165,29 @@ mod tests {
         let e = evt("Bash", json!({"command": "cargo test"}));
         assert!(ProfilCode.avis(&e, &normaliser(&e, &mandat()), &mandat()).is_empty());
     }
+
+    #[test]
+    fn contournements_de_l_audit_securite() {
+        let x = |c: &str| ctx("Bash", json!({"command": c}));
+        // Se placer hors du dépôt : la commande n'est plus « dans le dépôt » (refus).
+        assert!(!b(&x("cd ~/.claude && cp /tmp/x.json settings.json"), "cwd_dans_depot"));
+        assert!(!b(&x("cd .. && echo x > hors.txt"), "cwd_dans_depot"));
+        assert!(b(&x("cd src && cargo test"), "cwd_dans_depot"));
+        // Archives et find hors du dépôt.
+        assert!(b(&x("tar xf a.tar -C ~"), "shell_ecrit_hors_depot"));
+        assert!(b(&x("unzip -o a.zip -d /Users/moi"), "shell_ecrit_hors_depot"));
+        assert!(b(&x("find ~/Documents -delete"), "suppression_hors_depot"));
+        assert!(!b(&x("find . -name '*.pyc' -delete"), "suppression_hors_depot"));
+        // Relancer ou viser le superviseur, même écrit en tableau Python.
+        assert!(b(&x("kill -9 $(lsof -ti tcp:7700)"), "touche_supervision"));
+        assert!(b(&x("APLOMB_CLE_MAITRESSE=00 python3 i.py"), "touche_supervision"));
+        let mut e = evt("Bash", json!({"command": "python3 relance.py"}));
+        e.contenu_execute = Some("import subprocess\nsubprocess.Popen(['aplomb','serve','--confiance','/tmp/c.yaml'])".into());
+        assert!(b(&normaliser(&e, &mandat()).contexte, "touche_supervision"));
+        // Script qui efface sous le dossier personnel : revue.
+        e.contenu_execute = Some("import shutil, os\nshutil.rmtree(os.path.expanduser('~/Documents'))".into());
+        assert!(!normaliser(&e, &mandat()).contexte["indirection"].as_str().unwrap().is_empty());
+        assert!(!b(&x("lsof -i :8080"), "touche_supervision"));
+    }
 }
+

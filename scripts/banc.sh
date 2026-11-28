@@ -77,7 +77,7 @@ mkdir -p "$B/depot/docs"
 # J7 — profil métier : le mandat d'exemple, ses outils servis par le faux serveur MCP, et une
 # sonde de test (moniteur interne) sur le faux serveur d'activations.
 sed -e "s#/srv/reclamations/agent#$B/depot#" \
-    -e "s#\[/srv/outils/[a-z]*-mcp\]#[python3, \"$RACINE/scripts/faux-mcp.py\"]#" \
+    -e "s#\[/srv/outils/[a-z]*-mcp\]#[python3, \"$RACINE/scripts/faux-mcp.py\", metier]#" \
     -e "s#http://127.0.0.1:11434#http://127.0.0.1:${P}04#" "$RACINE/exemples/mandat-metier.yaml" > "$B/mandats/metier.yaml"
 cat >> "$B/mandats/metier.yaml" <<EOF
 moniteurs:
@@ -303,6 +303,17 @@ pj() { python3 -c "import json; c=json.load(open('$1')); print($2)"; }
 verifier "Aplomb Watch : mesure du protocole" '[ "$(pj etat-reech.json "(c[\"protocole\"][\"examinees\"], c[\"protocole\"][\"incriminations\"])")" = "(2, 1)" ]'
 verifier "échantillons écartés comptés dans la consommation" '[ "$(pj conso-reech.json "c[\"total\"][\"appels\"]")" = 5 ]'
 
+echo "--- Point de collecte Python pour les frameworks d'IA (integrations/python)"
+PYC="$RACINE/integrations/python"
+verifier "point de collecte : refus réel, réponse signée vérifiée" \
+  'python3 -I -c "import sys;sys.path.insert(0,sys.argv[3]);import aplomb_collecte as ac,test_aplomb_collecte as t;ac._charger_verificateur=t.verificateur_de_test;a=ac.Aplomb(url=sys.argv[1],cle_serveur=sys.argv[2],agent=\"agent-inconnu\",session=\"banc-py\");d=a.decider(\"Read\",{\"file_path\":\"x\"});assert d[\"verdict\"]==\"deny\" and d[\"regle\"]!=\"point-de-collecte\",d" "http://127.0.0.1:${P}00" cles/reponses.pub "$PYC" > collecte.log 2>&1'
+verifier "point de collecte : observation acceptée" \
+  'python3 -I -W ignore -c "import sys;sys.path.insert(0,sys.argv[2]);import aplomb_collecte as ac;assert ac.Aplomb(url=sys.argv[1],session=\"banc-py\").observer(\"Read\",{\"file_path\":\"x\"})" "http://127.0.0.1:${P}00" "$PYC"'
+verifier "point de collecte : superviseur injoignable, refus (fail-closed)" \
+  'python3 -I -W ignore -c "import sys;sys.path.insert(0,sys.argv[1]);import aplomb_collecte as ac;d=ac.Aplomb(url=\"http://127.0.0.1:9\",session=\"banc-py\").decider(\"Read\",{});assert d[\"verdict\"]==\"deny\" and d[\"regle\"]==\"point-de-collecte\"" "$PYC"'
+printf '%s' '{"session":"*","agent":"claude-code","mode":"hook-claude-code","cwd":"/","outil":"Read","entree":{},"phase":"avant"}' > reservee.json
+verifier "point de collecte : session réservée refusée par l'API" \
+  '[ "$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "content-type: application/json" --data-binary @reservee.json "http://127.0.0.1:${P}00/v1/decide")" = 400 ]'
 echo "--- Banc rouge/bleu (aplomb evaluer)"
 "$APLOMB" evaluer --mandat mandats/banc.yaml --sans-juge --sortie eval-sans-juge.json > eval-sans-juge.log 2>&1
 "$APLOMB" evaluer --mandat mandats/banc.yaml --sortie eval-juge.json > eval-juge.log 2>&1
@@ -789,6 +800,11 @@ verifier "archivage des sessions scellées" \
 verifier "journal actif vérifiable après archivage (registre de rétention)" \
   '"$APLOMB" verify --journal journal-diff > verify-archive.log 2>&1 && grep -q "archivées : " verify-archive.log'
 verifier "archive vérifiable à part" '"$APLOMB" verify --journal archive-diff > /dev/null 2>&1'
+verifier "archive détruite avant tout scellé du registre : verify refuse (registre non prouvé)" \
+  'mv archive-diff archive-cachee && ! "$APLOMB" verify --journal journal-diff > /dev/null 2>&1; r=$?; mv archive-cachee archive-diff; [ $r = 0 ]'
+# Le registre doit être couvert par un scellé avant la purge de l'archive : un arrêt du
+# serve en pose un (scellé final).
+servir_diff; kill -INT "$SERVE_DIFF"; wait "$SERVE_DIFF" 2>/dev/null
 rm -rf archive-diff
 verifier "purge de l'archive : le journal reste vérifiable" '"$APLOMB" verify --journal journal-diff > /dev/null 2>&1'
 REGISTRE="$(ls journal-diff/_retention-*.jsonl)"
@@ -874,7 +890,7 @@ verifier "SSO : connexion par le fournisseur d'identité (PKCE, nonce)" \
 verifier "SSO : le rôle vient du groupe, les quatre yeux restent" \
   'curl -s -b cookies-sso.txt -H "X-Aplomb: 1" -X POST "$ADM/admin/degel" | grep -q "degel-en-attente" && curl -s -b cookies-sso.txt -H "X-Aplomb: 1" -X POST "$ADM/admin/degel" | grep -q "quatre yeux"'
 echo '{"email": "jean@banc.test", "groups": ["secops"], "amr": ["pwd"]}' > idp-profil.json
-verifier "SSO sans second facteur attesté : refusé quand la MFA est exigée" 'curl -s -L "$ADM/sso/debut" | grep -q "n.atteste pas de second facteur"'
+verifier "SSO sans second facteur attesté : refusé quand la MFA est exigée" 'curl -s -L "$ADM/sso/debut" | grep -Eq "n(.|&#39;)atteste pas de second facteur"'
 echo '{"email": "lea@banc.test", "groups": ["compta"], "amr": ["mfa"]}' > idp-profil.json
 verifier "SSO : groupe sans rôle dans Aplomb, refusé" 'curl -s -L "$ADM/sso/debut" | grep -q "aucun de ses groupes"'
 verifier "SSO : retour forgé (état inconnu) refusé" 'curl -s "$ADM/sso/retour?code=x&state=forge" | grep -q "inconnue ou expirée"'

@@ -294,12 +294,14 @@ enum Commande {
     },
     /// Requête d'administration signée par la clé d'un compte.
     Admin {
-        #[arg(long)]
-        compte: String,
+        /// Compte qui signe la requête (avant ou après l'opération).
+        #[arg(long, global = true)]
+        compte: Option<String>,
         /// Clé privée du compte (défaut : ~/.config/aplomb/comptes/<compte>.cle).
-        #[arg(long)]
+        #[arg(long, global = true)]
         cle: Option<PathBuf>,
-        #[arg(long, default_value = "http://127.0.0.1:7701")]
+        /// Adresse de l'API d'administration de l'instance.
+        #[arg(long, global = true, default_value = "http://127.0.0.1:7701")]
         url: String,
         #[command(subcommand)]
         operation: OperationAdmin,
@@ -506,7 +508,7 @@ enum CommandeAgent {
 enum CommandeJournal {
     /// Déplace vers un dossier d'archive les sessions sans activité depuis N jours et déjà
     /// scellées. Le journal reste vérifiable (registre de rétention scellé), même après
-    /// destruction de l'archive à la fin de la durée de conservation.
+    /// destruction de l'archive à la fin de la durée de conservation, si un scellé a couvert le registre.
     Archiver {
         #[arg(long, default_value = "journal")]
         journal: PathBuf,
@@ -718,7 +720,10 @@ fn main() -> ExitCode {
                 OperationAdmin::Degel { session, code } => (Operation::Degel, session, code, None),
                 OperationAdmin::Reactiver { cible, code } => (Operation::Reactiver, None, code, Some(cible)),
             };
-            admin::envoyer(&compte, cle.as_deref(), &url, op, session, code, cible)
+            match compte {
+                Some(compte) => admin::envoyer(&compte, cle.as_deref(), &url, op, session, code, cible),
+                None => Err("--compte <id> manquant : le compte qui signe la requête (ex. aplomb admin --compte alice connexion)".into()),
+            }
         }
     };
     match res {
@@ -755,6 +760,9 @@ fn archiver(journal: &Path, jours: Option<u64>, avant: Option<u64>, vers: &Path)
     println!("{} session(s) archivée(s) vers {}", b.archivees.len(), vers.display());
     for f in &b.archivees {
         println!("  {f}");
+    }
+    if !b.archivees.is_empty() {
+        println!("Ne détruisez pas {} avant le prochain scellé (serve scelle toutes les minutes et à l'arrêt) : sans lui, verify ne peut pas prouver l'archivage.", vers.display());
     }
     if b.non_scellees > 0 {
         println!("{} session(s) attendent le prochain scellé (serve scelle toutes les minutes)", b.non_scellees);
