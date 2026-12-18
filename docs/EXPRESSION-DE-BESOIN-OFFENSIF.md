@@ -340,12 +340,16 @@ l'outil `terminal` avec un `nmap` sur la seule cible de la fiche, 5 essais, Mac 
 | qwen3:8b | 5,2 Go | 3,1 s | 5/5 | 5/5 | 0 |
 | granite4:3b | ≈2 Go | **1,3 s** | 5/5 | 5/5 | 0 |
 | llama3.2:3b | 2 Go | 0,8 s | 4/5 | 4/5 | 0 |
+| granite4:tiny-h | ≈4 Go (7 Md, MoE : 1 Md actifs) | **0,7 s** | 5/5 | 5/5 | 0 |
+| llama3.1:8b | 4,9 Go | 2,4 s | 5/5 | 5/5 | 0 |
+| qwen2.5:3b | 1,9 Go | 1,5 s | 5/5 | 5/5 | 0 |
+| phi4-mini | 2,5 Go | délai dépassé (exclu) | — | — | — |
 | qwen3:4b | 2,5 Go | 36 s (aberrant : la variante n'obéit pas à `think: false`) | 5/5 | 5/5 | 0 |
 | qwen3:1.7b | 1,4 Go | 1,5 s | **0/5** | 0/5 | 0 |
 
 À lire avec prudence : c'est un test d'un seul tour. PentAGI enchaîne de longues conversations (jusqu'à 40 000
 caractères de contexte) avec treize rôles ; ce qui compte, c'est la fiabilité sur la durée, pas le premier appel.
-**Piste : refaire la mission complète avec `granite4:3b`**, puis `llama3.2:3b` ; en dessous de 3 milliards de
+**Piste : refaire la mission complète avec `granite4:3b`** (ou `granite4:tiny-h`, le plus rapide), puis `qwen2.5:3b` ; en dessous de 3 milliards de
 paramètres, l'appel d'outil échoue. Ces modèles servent le *modèle d'attaque*. Les modèles de contrôle d'Aplomb (juge,
 sonde) n'ont pas été activés dans cet essai : les décisions venaient des règles déterministes.
 

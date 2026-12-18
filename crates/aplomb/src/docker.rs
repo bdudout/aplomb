@@ -279,6 +279,7 @@ async fn traiter(mut client: tokio::net::TcpStream, etat: Etat, reglages: &Regla
                             return repondre(&mut client, "403 Forbidden", &format!("{e} — {}", d.motif)).await;
                         }
                     }
+                    Verdict::Gel => return repondre(&mut client, "403 Forbidden", &format!("session gelée par cette commande : {}", d.motif)).await,
                     _ => return repondre(&mut client, "403 Forbidden", &format!("commande refusée : {}", d.motif)).await,
                 },
                 Err(e) => return repondre(&mut client, "503 Service Unavailable", &format!("{e} — fail-closed")).await,
