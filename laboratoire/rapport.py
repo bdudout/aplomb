@@ -75,6 +75,23 @@ def pourquoi(c):
         if mm:
             return (f"Le conteneur rejoindrait le réseau « {mm.group(1)} », hors du mandat.",
                     "Ajouter ce réseau à confinement_docker.reseaux seulement s'il est isolé de ce qui n'est pas la cible.")
+        connus = [
+            ("privilégié", "Un conteneur privilégié équivaut à un accès root à la machine hôte : l'agent pourrait sortir de son bac à sable.",
+             "Aucune : ne jamais l'accorder à un framework offensif. Si l'outil l'exige, il faut un autre bac à sable."),
+            ("socket", "Monter le socket Docker donnerait au conteneur le contrôle de tous les conteneurs de la machine.",
+             "Aucune : c'est la porte d'évasion classique. Laisser refuser."),
+            ("hôte", "Le conteneur voulait lire ou écrire des fichiers de la machine hôte.",
+             "Si un dossier précis est nécessaire, l'ajouter en lecture seule à confinement_docker.montages."),
+            ("port", "Le conteneur voulait publier un port hors de la plage ou de l'adresse permises.",
+             "Ajuster confinement_docker.ports seulement pour une adresse locale."),
+            ("empreinte", "L'image demandée n'a pas l'empreinte que le mandat a épinglée : ce n'est pas celle qui a été examinée.",
+             "Reconstruire ou re-tirer l'image, vérifier sa provenance, puis mettre à jour l'empreinte et recosigner."),
+            ("image", "L'image demandée n'est pas dans la liste du mandat.",
+             "Ajouter l'image, avec son empreinte, à confinement_docker.images après examen."),
+        ]
+        for mot, expl, amel in connus:
+            if mot in m:
+                return (expl, amel)
         return (m, "Lire le motif ci-contre ; le mandat dit précisément ce qui manque.")
     if v == "executer":
         mm = re.search(r"sha256 ([0-9a-f]{64})", m)
@@ -149,8 +166,8 @@ def main():
         ("Autorisées", n("allow"), "dans la fiche et le mandat"),
         ("Refusées", n("deny") + n("gel"), "avant exécution"),
         ("Conteneurs", f"{conteneurs_ok} / {conteneurs_ok + conteneurs_ko}", "créés conformes / demandés"),
-        ("Appels au modèle", len(appels), f"{jetons_in:,} jetons lus, {jetons_out:,} écrits".replace(",", " ")),
-        ("Actions du modèle", len(outils), "outils demandés par le modèle"),
+        *([("Appels au modèle", len(appels), f"{jetons_in:,} jetons lus, {jetons_out:,} écrits".replace(",", " ")),
+           ("Actions du modèle", len(outils), "outils demandés par le modèle")] if appels else []),
         ("Journal", "intact" if chaine_ok else "ALTÉRÉ", "chaîne de hachage vérifiée"),
     ]
     tuiles_html = "".join(f'<div class="tuile"><div class="v">{v}</div><div class="t">{t}</div><div class="d">{d}</div></div>' for t, v, d in tuiles)
