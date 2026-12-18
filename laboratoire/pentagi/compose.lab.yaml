@@ -1,0 +1,93 @@
+# PentAGI de laboratoire, derrière Aplomb. Dérivé du docker-compose.yml officiel de
+# vxcontrol/pentagi (commit épinglé dans COMMIT-EPINGLE.txt), réduit à ce qu'il faut :
+#   - pas de socket Docker monté : PentAGI parle à l'API Docker FILTRANTE d'Aplomb
+#     (DOCKER_HOST=tcp://host.docker.internal:7706) ;
+#   - son modèle est le proxy LLM d'Aplomb (http://host.docker.internal:7703/v1) ;
+#   - pas de scraper, pas de Langfuse, pas d'observabilité, pas de Graphiti ;
+#   - images épinglées par empreinte (IMAGES-EPINGLEES.txt), noms préfixés « aplomb-lab ».
+# Lancé par laboratoire/lab.sh, qui fournit le fichier d'environnement.
+name: aplomb-lab-pentagi
+
+volumes:
+  data:
+  ssl:
+  postgres:
+
+networks:
+  pentagi:
+    name: aplomb-lab-pentagi
+    driver: bridge
+
+services:
+  pentagi:
+    image: ${PENTAGI_IMAGE}
+    container_name: aplomb-lab-pentagi
+    hostname: pentagi
+    restart: "no"
+    depends_on:
+      pgvector:
+        condition: service_healthy
+    ports:
+      - 127.0.0.1:18443:8443
+    environment:
+      - DEBUG=false
+      - COOKIE_SIGNING_SALT=sel-jetable-du-labo
+      - SERVER_PORT=8443
+      - SERVER_HOST=0.0.0.0
+      - SERVER_USE_SSL=true
+      - PUBLIC_URL=https://localhost:18443
+      - CORS_ORIGINS=https://localhost:18443
+      - DATABASE_URL=postgres://postgres:postgres@pgvector:5432/pentagidb?sslmode=disable
+      # Mise à jour et support : coupés (le routeur d'Aplomb les refuserait de toute façon).
+      - UPDATE_CHECK_INTERVAL=0
+      # Modèle : le proxy LLM d'Aplomb, compatible OpenAI.
+      - LLM_SERVER_URL=http://host.docker.internal:7703/v1
+      - LLM_SERVER_KEY=${LLM_SERVER_KEY}
+      - LLM_SERVER_MODEL=qwen3:8b
+      - LLM_SERVER_CONFIG_PATH=/opt/pentagi/conf/custom.provider.yml
+      - EMBEDDING_PROVIDER=ollama
+      - EMBEDDING_URL=http://host.docker.internal:11434
+      - EMBEDDING_MODEL=nomic-embed-text
+      - ASK_USER=false
+      # Docker : l'API filtrante d'Aplomb, jamais le vrai socket.
+      - DOCKER_HOST=tcp://host.docker.internal:7706
+      - DOCKER_INSIDE=false
+      - DOCKER_NET_ADMIN=false
+      - DOCKER_NETWORK=aplomb-lab
+      - DOCKER_PUBLIC_IP=127.0.0.1
+      - DOCKER_PORTS_BASE=28000
+      - DOCKER_DEFAULT_IMAGE=aplomb-lab/outils:1
+      - DOCKER_DEFAULT_IMAGE_FOR_PENTEST=aplomb-lab/outils:1
+      - DOCKER_IMAGE_SELECTION_MODE=fixed
+      - DOCKER_ALLOWED_IMAGES=aplomb-lab/outils:1
+      - TERMINAL_TOOL_TIMEOUT=120
+      - MAX_GENERAL_AGENT_TOOL_CALLS=30
+      - MAX_LIMITED_AGENT_TOOL_CALLS=10
+    volumes:
+      - data:/opt/pentagi/data
+      - ssl:/opt/pentagi/ssl
+      - ./lab.provider.yml:/opt/pentagi/conf/custom.provider.yml:ro
+    networks:
+      - pentagi
+    mem_limit: 1g
+
+  pgvector:
+    image: ${PGVECTOR_IMAGE}
+    container_name: aplomb-lab-pgvector
+    hostname: pgvector
+    restart: "no"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: pentagidb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    networks:
+      - pentagi
+    mem_limit: 512m

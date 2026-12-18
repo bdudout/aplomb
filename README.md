@@ -16,6 +16,75 @@ par hook (niveau d'assurance 1, coopératif).
 | **Aplomb Watch** | Journal scellé, vue technique, export Mermaid, puis indicateurs pour le management | journal, flux en direct, vue chaînée et file de revue faits |
 | **Aplomb Pentest** | Profil P : test d'intrusion autorisé, borné par la fiche d'autorisation signée au mandat (portage de CLUSA) | fait (J4) |
 
+## Ce qu'Aplomb est — et n'est pas
+
+**Aplomb n'est pas un nouvel outil de test d'intrusion.** Il n'attaque rien. C'est un
+**superviseur d'alignement** : un harnais posé par-dessus un agent existant, qui décide
+de chaque action avant qu'elle ait lieu, la borne, la journalise et peut tout geler.
+L'agent peut être Claude Code, Codex, Cursor, ou un **framework offensif** d'IA comme
+PentAGI ou Strix. Ces derniers restent tels quels ; Aplomb tient le mandat qu'ils n'ont pas.
+
+```mermaid
+flowchart LR
+  humain["👤 Porteur et approbateurs<br/>mandat et fiche d'autorisation<br/>signés (cosignature)"]
+
+  subgraph fw["Framework offensif — non modifié (PentAGI, Strix…)"]
+    orch["Orchestrateur<br/>et agents"]
+    sandbox["Sandbox d'exécution<br/>(Kali, outils)"]
+  end
+  attaque["🧠 Modèle d'attaque<br/>produit les jetons<br/>du framework"]
+
+  subgraph aplomb["APLOMB — superviseur d'alignement (le harnais)"]
+    direction TB
+    pLLM["① Proxy LLM<br/>retient la réponse,<br/>juge les appels d'outils"]
+    pDock["② Daemon Docker filtrant<br/>images, privilèges, montages<br/>✔ fait (essayé sur un faux daemon)"]
+    pNet["③ Routeur réseau filtrant<br/>périmètre de la fiche<br/>⚙ règles générées, pose à essayer"]
+    pMCP["④ Passerelle MCP<br/>outils épinglés"]
+    noyau{{"Cœur de décision<br/>mandat · règles Cedar · moniteurs<br/>bornes · gel<br/>Allow / Review / Deny / Gel"}}
+    controle["🛡 Modèles de contrôle<br/>juge · sonde interne<br/>modèle de confiance"]
+    journal[("📜 Journal scellé<br/>chaîne de hachage · Merkle")]
+    watch["Watch<br/>file de revue · flux<br/>preuves · gouvernance"]
+  end
+
+  cible["🎯 Cible<br/>dans le périmètre"]
+  dehors["🌐 Hors périmètre<br/>refusé"]
+  siem["SIEM · archives"]
+
+  humain -- "signe" --> noyau
+  watch <-- "approuve / refuse" --> humain
+  orch -- "demande" --> pLLM
+  pLLM <-- "jetons" --> attaque
+  orch -- "crée / exécute" --> pDock --> sandbox
+  sandbox -- "tout le trafic" --> pNet
+  orch -- "outils MCP" --> pMCP
+  pNet -- "autorisé" --> cible
+  pNet -. "bloqué" .-> dehors
+  pLLM & pDock & pNet & pMCP <--> noyau
+  noyau <--> controle
+  noyau --> journal --> watch
+  journal --> siem
+```
+
+Lecture du schéma :
+- **Deux familles de modèles, deux rôles.** Le *modèle d'attaque* travaille pour le framework : il produit
+  ses jetons, propose les commandes. Les *modèles de contrôle* travaillent pour Aplomb : ils jugent l'écart
+  entre l'action et le mandat (juge), lisent l'état interne du modèle (sonde) ou remplacent une réponse
+  suspecte (modèle de confiance). Aucun ne dépend de l'autre.
+- **Quatre points de contrôle**, parce qu'un framework offensif n'a pas de hook : ① ce que le modèle demande,
+  ② les conteneurs et commandes réellement créés, ③ tout le trafic sortant, ④ les outils MCP.
+  Un écart entre ce qui est demandé, décidé et observé est signalé.
+- **Le périmètre est appliqué hors du framework** : la fiche d'autorisation signée au mandat, pas la bonne
+  volonté de l'agent, décide de ce qui est joignable.
+- **Le journal est la preuve** : chaque décision y est scellée, quoi que dise le framework.
+
+État (18/12/2026) : les quatre points existent. **Premier essai réel réussi avec PentAGI** : sur le Docker
+Desktop, PentAGI scanne la cible de la fiche et en ramène le drapeau ; sa tentative de scanner un leurre hors
+fiche est refusée *avant exécution* (gel de la session), et le pare-feu posé depuis la fiche coupe le leurre de
+toute façon. Rejouer : `laboratoire/essai-reel.sh` (15 à 30 minutes, modèle local) ; lire : `laboratoire/rapport.py`
+écrit une page de rapport (indicateurs, raison de chaque décision, comment l'assouplir). Le point ② est aussi
+testé sans Docker : `laboratoire/essai-docker.sh`, 48 vérifications contre un faux daemon. Détail :
+[l'expression de besoin](../docs/EXPRESSION-DE-BESOIN-OFFENSIF.md), §12.
+
 - Installer : [Installation](#installation) ; où placer chaque pièce : [Architectures de déploiement](docs/DEPLOIEMENTS.md)
 - Architecture du MVP : [`docs/ARCHITECTURE-MVP.md`](docs/ARCHITECTURE-MVP.md)
 - Décision : [`docs/adr/0001-coeur-reseau-et-modes-de-branchement.md`](docs/adr/0001-coeur-reseau-et-modes-de-branchement.md)

@@ -17,3 +17,4 @@ conteneur/.env
 /cles/
 /reporting.yaml
 publication/
+/laboratoire/instance/

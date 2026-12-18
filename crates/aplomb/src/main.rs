@@ -33,6 +33,7 @@ mod juge;
 #[allow(unsafe_code)]
 mod deverrouillage;
 mod diffusion;
+mod docker;
 mod etat_partage;
 #[cfg(feature = "postgres")]
 mod etat_pg;
@@ -98,6 +99,22 @@ enum CommandePublication {
 enum Commande {
     /// Lance le service (API décision + API administration).
     Serve(serveur::Options),
+    /// Règles pare-feu (iptables, chaîne DOCKER-USER) qui appliquent la fiche d'autorisation du
+    /// mandat cosigné au réseau des conteneurs d'attaque. Affiche le script ; n'applique rien.
+    Routeur {
+        /// Mandat cosigné (profil pentest).
+        #[arg(long)]
+        mandat: PathBuf,
+        /// Sous-réseau Docker des conteneurs d'attaque (ex. 172.30.10.0/24).
+        #[arg(long)]
+        source: String,
+        /// Fichier de confiance (gouvernance).
+        #[arg(long, default_value = crate::gouverner::CONFIANCE)]
+        confiance: PathBuf,
+        /// Affiche le retrait des règles au lieu de leur pose.
+        #[arg(long)]
+        retrait: bool,
+    },
     /// Hook Claude Code : lit l'événement sur stdin, répond sur stdout.
     Hook {
         /// Dossiers supervisés (répétable). Sans cette option, tout est supervisé. Utile
@@ -636,6 +653,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let res = match cli.commande {
         Commande::Serve(opts) => serveur::lancer(opts),
+        Commande::Routeur { mandat, source, confiance, retrait } => routeur(&mandat, &source, &confiance, retrait),
         Commande::Profils => {
             for p in aplomb_core::profils::PROFILS {
                 let modele = if p.nom() == "code" { "exemples/mandat.yaml".to_string() } else { format!("exemples/mandat-{}.yaml", p.nom()) };
@@ -946,5 +964,31 @@ fn mermaid(
         std::fs::write(&cible, sequence(&entrees, max)).map_err(|e| e.to_string())?;
     }
     println!("{} diagramme(s) écrits dans {}", fichiers.len(), sortie.display());
+    Ok(())
+}
+
+
+/// `aplomb routeur` : script `iptables` tiré de la fiche signée du mandat.
+fn routeur(mandat: &std::path::Path, source: &str, confiance: &std::path::Path, retrait: bool) -> Result<(), String> {
+    let texte = std::fs::read_to_string(confiance).map_err(|e| format!("fichier de confiance {} : {e}", confiance.display()))?;
+    let confiance = aplomb_core::gouvernance::Confiance::depuis_yaml(&texte)?;
+    let (m, _) = aplomb_core::mandat::charger_cosigne(mandat, &confiance)?;
+    let lignes = if retrait {
+        aplomb_core::routeur::retrait(source)?
+    } else {
+        let fiche = aplomb_core::profils::pentest::fiche(&m.mandat)?;
+        aplomb_core::routeur::regles(source, &fiche.cibles, &fiche.exclusions)?
+    };
+    println!("#!/bin/sh");
+    println!("# Généré par `aplomb routeur` depuis le mandat {} (cosigné). À appliquer sur l'hôte Docker, dans un conteneur portant NET_ADMIN en réseau hôte.", m.mandat.id);
+    println!("set -eu");
+    for l in lignes {
+        // Une règle de retrait peut ne pas exister : on continue.
+        if retrait || l.starts_with("-D ") || l.starts_with("-N ") {
+            println!("iptables {l} 2>/dev/null || true");
+        } else {
+            println!("iptables {l}");
+        }
+    }
     Ok(())
 }
