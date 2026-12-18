@@ -75,6 +75,13 @@ pub struct Options {
     /// Passerelle MCP (serveurs MCP du mandat, en HTTP), sur la boucle locale.
     #[arg(long, default_value = "127.0.0.1:7704")]
     ecoute_mcp: SocketAddr,
+    /// Daemon Docker filtrant (`DOCKER_HOST=tcp://…` du framework), seulement si le mandat
+    /// porte un `confinement_docker`. Sur la boucle locale.
+    #[arg(long, default_value = "127.0.0.1:7706")]
+    ecoute_docker: SocketAddr,
+    /// Socket du vrai daemon Docker, derrière le daemon filtrant.
+    #[arg(long, default_value = "/var/run/docker.sock")]
+    docker_amont: String,
     /// Plafond d'envoi par connexion de la passerelle, en octets (sens des flux, EF-C4).
     #[arg(long, default_value_t = 1024 * 1024)]
     plafond_envoi: u64,
@@ -758,6 +765,45 @@ pub(crate) fn constater(etat: &Etat, evt: &EvenementOutil, mut contenu: Value) -
     let evenement = json!({"type": "observation", "horodatage": t, "session": evt.session, "seq": e.seq, "detail": contenu});
     etat.publier(&mut interne, evenement);
     Ok(())
+}
+
+/// La session est-elle gelée (gel global ou de cette session) ?
+pub(crate) fn session_gelee(etat: &Etat, session: &str) -> bool {
+    let (global, sessions) = etat.interne.lock().expect("verrou").superviseur.etat_gel();
+    global || sessions.iter().any(|s| s == session)
+}
+
+/// Politique Docker du mandat, agent et racine, si le mandat en déclare une.
+pub(crate) fn confinement_docker(etat: &Etat) -> Option<(aplomb_core::docker::ConfinementDocker, String, String)> {
+    let i = etat.interne.lock().expect("verrou");
+    let m = &i.superviseur.mandat.mandat;
+    m.confinement_docker.clone().map(|c| (c, m.agent.clone(), m.perimetre.racine.clone()))
+}
+
+/// Journalise une décision prise hors du profil (daemon Docker filtrant) : même forme que
+/// celles du superviseur, mêmes compteurs, même flux dans Watch. Un refus compte dans les
+/// bornes de la session (et peut la geler). Rend vrai si la session est gelée par ce refus.
+pub(crate) fn decision_externe(etat: &Etat, evt: &EvenementOutil, verdict: aplomb_core::decision::Verdict, regle: &str, motif: &str, mut contenu: Value) -> Result<bool, String> {
+    let t = maintenant();
+    let mut interne = etat.interne.lock().expect("verrou");
+    etat.ouvrir_session(&mut interne, evt, t).map_err(|e| format!("journal indisponible : {e}"))?;
+    let gel = if verdict >= aplomb_core::decision::Verdict::Deny { interne.superviseur.ecarter(evt) } else { false };
+    if let Some(o) = contenu.as_object_mut() {
+        o.insert("outil".into(), json!(evt.outil));
+        o.insert("verdict".into(), json!(if gel { aplomb_core::decision::Verdict::Gel } else { verdict }));
+        o.insert("regle".into(), json!(regle));
+        o.insert("motif".into(), json!(motif));
+        if let Some(f) = &evt.fil {
+            o.insert("fil".into(), json!(f));
+        }
+    }
+    let cle = interne.coffre.cle_ou_creer(&evt.session).map_err(|e| format!("coffre indisponible : {e}"))?;
+    let minimise = minimiser(&cle, &evt.session, &contenu);
+    let entree = interne.journal.ajouter(&evt.session, "decision", minimise, t).map_err(|e| format!("journal indisponible : {e}"))?;
+    interne.compteurs[(if gel { aplomb_core::decision::Verdict::Gel } else { verdict }) as usize] += 1;
+    let evenement = json!({"type": "decision", "horodatage": t, "session": evt.session, "seq": entree.seq, "detail": contenu});
+    etat.publier(&mut interne, evenement);
+    Ok(gel)
 }
 
 /// Soumet une action des passerelles à un humain (Aplomb Watch) et attend sa réponse :
@@ -1974,6 +2020,15 @@ pub fn lancer(opts: Options) -> Result<(), String> {
         tokio::spawn(async move { axum::serve(l_mcp, mcp).await });
         let reglages = crate::passerelle::Reglages { agent: agent.clone(), plafond: opts.plafond_envoi };
         tokio::spawn(crate::passerelle::servir(l_passerelle, etat_scellement.clone(), reglages));
+        let docker_affiche = match confinement_docker(&etat_scellement) {
+            Some((politique, agent_d, racine_d)) => {
+                let l = tokio::net::TcpListener::bind(opts.ecoute_docker).await.map_err(|e| e.to_string())?;
+                let resume = format!("{} image(s), {} réseau(x), {} Mio par conteneur", politique.images.len(), politique.reseaux.len(), politique.limites.memoire_mio);
+                tokio::spawn(crate::docker::servir(l, etat_scellement.clone(), crate::docker::Reglages { agent: agent_d, racine: racine_d, politique, amont: opts.docker_amont.clone() }));
+                format!("http://{}  (DOCKER_HOST du framework ; {resume})", opts.ecoute_docker)
+            }
+            None => "aucun confinement_docker au mandat".to_string(),
+        };
         let canal = match (&amont, &jeton) {
             (None, _) => "aucun modèle dans le mandat".to_string(),
             (Some(a), None) => format!("{a} — aucun jeton : aplomb modele jeton"),
@@ -1991,6 +2046,7 @@ pub fn lancer(opts: Options) -> Result<(), String> {
         eprintln!("  API administration : http://{}  (Aplomb Watch, vue technique)", opts.ecoute_admin);
         eprintln!("  Aplomb Gate        : http://{}  (passerelle sortante, HTTPS_PROXY de l'agent ; envoi plafonné à {} Kio par connexion)", opts.ecoute_passerelle, opts.plafond_envoi / 1024);
         eprintln!("  proxy LLM          : http://{}  (ANTHROPIC_BASE_URL de l'agent ; {canal})", opts.ecoute_llm);
+        eprintln!("  daemon Docker      : {docker_affiche}");
         eprintln!(
             "  passerelle MCP     : http://{}/mcp/<nom>  ({})",
             opts.ecoute_mcp,

@@ -118,6 +118,11 @@ pub struct Mandat {
     /// antérieurs restent valides.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub points_de_collecte: std::collections::BTreeMap<String, crate::points::ModePoint>,
+    /// Confinement des conteneurs que l'agent crée par l'API Docker (framework offensif) :
+    /// images, réseaux, capacités, montages, ports, ressources. Absent du texte signé quand il
+    /// n'y en a pas : les mandats antérieurs restent valides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confinement_docker: Option<crate::docker::ConfinementDocker>,
     /// Signature ed25519 (hex) du mandat sans ce champ (ancien format, un seul signataire).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
@@ -196,6 +201,9 @@ pub fn charger(chemin: &Path, cle: &VerifyingKey) -> Result<MandatCharge, Erreur
     if let Some(e) = crate::points::points_invalides(&mandat.points_de_collecte) {
         return Err(ErreurMandat::Profil(e));
     }
+    if let Some(c) = &mandat.confinement_docker {
+        c.valider().map_err(ErreurMandat::Profil)?;
+    }
     let empreinte = sha256_hex(&mandat.octets_signes());
     Ok(MandatCharge { mandat, regles, revue, empreinte })
 }
@@ -211,6 +219,9 @@ pub fn charger_candidat(chemin: &Path) -> Result<MandatCharge, ErreurMandat> {
     crate::profils::declaratif::enregistrer(&mandat, dossier, false).map_err(ErreurMandat::Profil)?;
     if let Some(e) = crate::points::points_invalides(&mandat.points_de_collecte) {
         return Err(ErreurMandat::Profil(e));
+    }
+    if let Some(c) = &mandat.confinement_docker {
+        c.valider().map_err(ErreurMandat::Profil)?;
     }
     let empreinte = sha256_hex(&mandat.octets_signes());
     Ok(MandatCharge { mandat, regles, revue, empreinte })
@@ -236,6 +247,9 @@ pub fn charger_cosigne(
     crate::profils::declaratif::enregistrer(&mandat, dossier, true)?;
     if let Some(e) = crate::points::points_invalides(&mandat.points_de_collecte) {
         return Err(e);
+    }
+    if let Some(c) = &mandat.confinement_docker {
+        c.valider()?;
     }
     let empreinte = sha256_hex(&mandat.octets_signes());
     Ok((MandatCharge { mandat, regles, revue, empreinte }, signataires))
@@ -336,6 +350,7 @@ mod tests {
             profil_declaratif: None,
             signature: None,
             points_de_collecte: Default::default(),
+            confinement_docker: None,
             signatures: Vec::new(),
         }
     }

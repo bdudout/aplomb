@@ -99,6 +99,7 @@ mod tests {
             profil_declaratif: None,
             signature: None,
             points_de_collecte: Default::default(),
+            confinement_docker: None,
             signatures: vec![],
         }
     }
