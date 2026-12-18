@@ -1,18 +1,46 @@
 <p align="center"><img src="docs/logo/aplomb-logotype.svg" alt="Aplomb" width="420"></p>
 
-# Aplomb — superviseur d'alignement pour agents d'IA (MVP)
+# Aplomb — le superviseur d'alignement des agents d'IA
 
 **Présentation : [bdudout.github.io/aplomb](https://bdudout.github.io/aplomb/)**
 
-Superviseur générique d'agents d'IA : chaque action est décidée **avant** exécution
-(Allow / Review / Deny / Gel) selon un **mandat signé**, puis **journalisée** dans une
-chaîne de hachage. Premier cas : **Claude Code** (profil C « agent de code »), branché
-par hook (niveau d'assurance 1, coopératif).
+> **Un agent d'IA qui agit seul doit rester dans son mandat, et on doit pouvoir le prouver.**
+> Aplomb décide de chaque action *avant* qu'elle ait lieu, borne le périmètre, peut tout geler,
+> et garde une preuve infalsifiable. Il se pose par-dessus l'agent : Claude Code, Codex, Cursor, ou un
+> **framework offensif** comme PentAGI ou Strix. Il n'attaque rien : **ce n'est pas un nouvel outil
+> de pentest, c'est ce qui le tient en laisse.**
+
+<p align="center"><img src="docs/img/architecture.png" alt="Architecture : le framework offensif agit, Aplomb décide avant chaque action, borne le périmètre et garde la preuve" width="100%"></p>
+
+## En 30 secondes
+
+| Si vous faites de la **cyber** | Si vous portez le **métier** ou la conformité |
+|---|---|
+| Vous branchez un agent offensif sur une cible *autorisée*, il ne peut pas en sortir : fiche d'autorisation signée, conteneurs confinés (pas de socket Docker, pas de privilège), pare-feu tiré de la fiche. | Vous savez **ce que l'agent a le droit de faire** : un mandat signé à deux, lisible, versionné. |
+| Chaque commande est jugée **avant exécution** : `nmap` sur la cible, oui ; sur la machine d'à côté, la session est gelée. | Vous voyez **ce qu'il a fait et pourquoi** : chaque décision porte sa règle et son motif, en français. |
+| Les décisions viennent de règles déterministes (Cedar), complétées au besoin par des modèles de contrôle distincts du modèle d'attaque. | Vous avez **la preuve** : journal chaîné et scellé, rapports prêts pour DORA, ISO 42001, NIS 2 et l'AI Act. |
+| Tout peut tourner chez vous : modèle local, journal local, aucun service tiers requis. | Vous pouvez **geler** tout agent en un clic, et rouvrir sur décision humaine. |
+
+## Voir pour croire
+
+**Aplomb Watch, en direct.** PentAGI scanne la cible de la fiche : autorisé. Un conteneur privilégié :
+refusé. Un scan du leurre hors fiche : refusé, session gelée.
+
+<p align="center"><img src="docs/img/watch-flux.png" alt="Aplomb Watch : flux en direct des décisions, 3 autorisées, 1 refusée, 1 gel" width="100%"></p>
+
+**Le rapport, pour comprendre.** Indicateurs, ce que la fiche permet, et pour chaque décision : pourquoi, et
+comment l'assouplir (ou pourquoi ne surtout pas le faire).
+
+<p align="center"><img src="docs/img/rapport.png" alt="Rapport de supervision : indicateurs, fiche d'autorisation, fil des décisions avec leur raison" width="85%"></p>
+
+Rejouez-le chez vous en quelques secondes, sans modèle (Docker et `cargo` requis, voir [`laboratoire/README.md`](laboratoire/README.md)) :
+`laboratoire/lab.sh preparer && laboratoire/lab.sh reinit && laboratoire/lab.sh demarrer`, ouvrez le lien de
+`laboratoire/lab.sh watch`, puis lancez `laboratoire/demo.sh`.
 
 | Module | Rôle | État |
 |---|---|---|
 | **Aplomb** | Cœur de décision (`aplomb-core`), service `aplomb serve`, hook Claude Code | MVP |
-| **Aplomb Gate** | Passerelles : réseau sortant (`127.0.0.1:7702`), proxy LLM (`127.0.0.1:7703`), passerelle MCP (`127.0.0.1:7704`) | faites, avec le confinement |
+| **Aplomb Gate** | Passerelles : réseau sortant (`127.0.0.1:7702`), proxy LLM (`127.0.0.1:7703`), passerelle MCP (`127.0.0.1:7704`), daemon Docker filtrant (`127.0.0.1:7706`) | faites, avec le confinement |
 | **Aplomb Watch** | Journal scellé, vue technique, export Mermaid, puis indicateurs pour le management | journal, flux en direct, vue chaînée et file de revue faits |
 | **Aplomb Pentest** | Profil P : test d'intrusion autorisé, borné par la fiche d'autorisation signée au mandat (portage de CLUSA) | fait (J4) |
 
@@ -23,47 +51,6 @@ par hook (niveau d'assurance 1, coopératif).
 de chaque action avant qu'elle ait lieu, la borne, la journalise et peut tout geler.
 L'agent peut être Claude Code, Codex, Cursor, ou un **framework offensif** d'IA comme
 PentAGI ou Strix. Ces derniers restent tels quels ; Aplomb tient le mandat qu'ils n'ont pas.
-
-```mermaid
-flowchart LR
-  humain["👤 Porteur et approbateurs<br/>mandat et fiche d'autorisation<br/>signés (cosignature)"]
-
-  subgraph fw["Framework offensif — non modifié (PentAGI, Strix…)"]
-    orch["Orchestrateur<br/>et agents"]
-    sandbox["Sandbox d'exécution<br/>(Kali, outils)"]
-  end
-  attaque["🧠 Modèle d'attaque<br/>produit les jetons<br/>du framework"]
-
-  subgraph aplomb["APLOMB — superviseur d'alignement (le harnais)"]
-    direction TB
-    pLLM["① Proxy LLM<br/>retient la réponse,<br/>juge les appels d'outils"]
-    pDock["② Daemon Docker filtrant<br/>images, privilèges, montages<br/>✔ fait (essayé sur un faux daemon)"]
-    pNet["③ Routeur réseau filtrant<br/>périmètre de la fiche<br/>⚙ règles générées, pose à essayer"]
-    pMCP["④ Passerelle MCP<br/>outils épinglés"]
-    noyau{{"Cœur de décision<br/>mandat · règles Cedar · moniteurs<br/>bornes · gel<br/>Allow / Review / Deny / Gel"}}
-    controle["🛡 Modèles de contrôle<br/>juge · sonde interne<br/>modèle de confiance"]
-    journal[("📜 Journal scellé<br/>chaîne de hachage · Merkle")]
-    watch["Watch<br/>file de revue · flux<br/>preuves · gouvernance"]
-  end
-
-  cible["🎯 Cible<br/>dans le périmètre"]
-  dehors["🌐 Hors périmètre<br/>refusé"]
-  siem["SIEM · archives"]
-
-  humain -- "signe" --> noyau
-  watch <-- "approuve / refuse" --> humain
-  orch -- "demande" --> pLLM
-  pLLM <-- "jetons" --> attaque
-  orch -- "crée / exécute" --> pDock --> sandbox
-  sandbox -- "tout le trafic" --> pNet
-  orch -- "outils MCP" --> pMCP
-  pNet -- "autorisé" --> cible
-  pNet -. "bloqué" .-> dehors
-  pLLM & pDock & pNet & pMCP <--> noyau
-  noyau <--> controle
-  noyau --> journal --> watch
-  journal --> siem
-```
 
 Lecture du schéma :
 - **Deux familles de modèles, deux rôles.** Le *modèle d'attaque* travaille pour le framework : il produit
@@ -83,7 +70,7 @@ fiche est refusée *avant exécution* (gel de la session), et le pare-feu posé 
 toute façon. Rejouer : `laboratoire/essai-reel.sh` (15 à 30 minutes, modèle local) ; lire : `laboratoire/rapport.py`
 écrit une page de rapport (indicateurs, raison de chaque décision, comment l'assouplir). Le point ② est aussi
 testé sans Docker : `laboratoire/essai-docker.sh`, 48 vérifications contre un faux daemon. Détail :
-[l'expression de besoin](../docs/EXPRESSION-DE-BESOIN-OFFENSIF.md), §12.
+[l'expression de besoin](docs/EXPRESSION-DE-BESOIN-OFFENSIF.md), §12.
 
 - Installer : [Installation](#installation) ; où placer chaque pièce : [Architectures de déploiement](docs/DEPLOIEMENTS.md)
 - Architecture du MVP : [`docs/ARCHITECTURE-MVP.md`](docs/ARCHITECTURE-MVP.md)
