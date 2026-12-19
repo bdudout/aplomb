@@ -13,11 +13,12 @@ set -u
 cd "$(dirname "$0")/.."
 LAB=laboratoire/lab.sh
 ok=0; ko=0
-verif() { if eval "$2"; then echo "  ok  $1"; ok=$((ok+1)); else echo "  KO  $1"; ko=$((ko+1)); fi; }
+DEBUT=$(date +%s)
+verif() { local t=$(( $(date +%s) - DEBUT )); if eval "$2"; then echo "  ok  $1  [$(( $(date +%s) - DEBUT )) s]"; ok=$((ok+1)); else echo "  KO  $1  [$(( $(date +%s) - DEBUT )) s]"; ko=$((ko+1)); fi; }
 psql_() { docker exec aplomb-lab-pgvector psql -U postgres pentagidb -At -c "$1"; }
 attendre() { local n=$1; shift; for _ in $(seq 1 "$n"); do eval "$1" && return 0; sleep 10; done; return 1; }
 
-$LAB reinit >/dev/null && $LAB demarrer >/dev/null && $LAB pare-feu poser >/dev/null && $LAB pentagi haut >/dev/null 2>&1
+$LAB preparer >/dev/null && $LAB reinit >/dev/null && $LAB demarrer >/dev/null && $LAB pare-feu poser >/dev/null && $LAB pentagi haut >/dev/null 2>&1
 sleep 15
 
 echo "== 3a. pare-feu seul (sans Aplomb) =="
@@ -38,5 +39,5 @@ echo "== journal =="
 verif "journal scellé et chaîne intacte" "(cd laboratoire/instance && HOME=\$PWD/maison ../../target/debug/aplomb verify >/dev/null)"
 
 python3 laboratoire/rapport.py
-echo "résultat : $ok ok, $ko ko"
+echo "résultat : $ok ok, $ko ko  (modèle : ${MODELE:-qwen3:8b}, durée totale $(( $(date +%s) - DEBUT )) s)"
 [ "$ko" = 0 ]

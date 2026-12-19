@@ -18,3 +18,4 @@ conteneur/.env
 /reporting.yaml
 publication/
 /laboratoire/instance/
+/laboratoire/pentagi/lab.provider.genere.yml

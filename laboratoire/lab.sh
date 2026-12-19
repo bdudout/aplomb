@@ -125,7 +125,8 @@ cmd_pentagi() {
   cd "$LAB/pentagi"
   PENTAGI_IMAGE="$(grep '^vxcontrol/pentagi' IMAGES-EPINGLEES.txt | awk '{print $3}')"
   PGVECTOR_IMAGE="$(grep '^vxcontrol/pgvector' IMAGES-EPINGLEES.txt | awk '{print $3}')"
-  export PENTAGI_IMAGE PGVECTOR_IMAGE LLM_SERVER_KEY="cle-agent-du-labo"
+  export PENTAGI_IMAGE PGVECTOR_IMAGE LLM_SERVER_KEY="cle-agent-du-labo" MODELE="${MODELE:-qwen3:8b}"
+  sed "s#qwen3:8b#$MODELE#g" lab.provider.yml > lab.provider.genere.yml   # MODELE=granite4:3b lab.sh pentagi haut
   case "${1:-}" in
     haut) docker compose -f compose.lab.yaml up -d ;;
     bas) docker compose -f compose.lab.yaml down ;;
