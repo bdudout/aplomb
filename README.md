@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/logo/aplomb-logotype.svg" alt="Aplomb" width="420"></p>
+<p align="center"><img src="docs/img/logo/aplomb-logo.png" alt="Aplomb" width="420"></p>
 
 # Aplomb — le superviseur d'alignement des agents d'IA
 
