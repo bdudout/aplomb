@@ -272,7 +272,7 @@ async fn traiter(mut client: tokio::net::TcpStream, etat: Etat, reglages: &Regla
             }
         }
         Requete::Exec => {
-            let commande = match aplomb_core::docker::juger_exec(&json_corps, &reglages.politique.enveloppes_exec) {
+            let commande = match aplomb_core::docker::juger_exec_politique(&json_corps, &reglages.politique) {
                 Ok(c) => c,
                 Err(motif) => {
                     let evt = evenement(reglages, &session, "DockerAPI", json!({"requete": resume}), fil);
@@ -290,8 +290,16 @@ async fn traiter(mut client: tokio::net::TcpStream, etat: Etat, reglages: &Regla
                             return repondre(&mut client, "403 Forbidden", &format!("{e} — {}", d.motif)).await;
                         }
                     }
-                    Verdict::Gel => return repondre(&mut client, "403 Forbidden", &format!("session gelée par cette commande : {}", d.motif)).await,
-                    _ => return repondre(&mut client, "403 Forbidden", &format!("commande refusée : {}", d.motif)).await,
+                    Verdict::Gel => {
+                        let extrait: String = commande.chars().take(300).collect();
+                        let h = aplomb_core::docker::empreinte_commande(&commande);
+                        return repondre(&mut client, "403 Forbidden", &format!("session gelée par cette commande : {} (commande : {extrait:?}, sha256 {h})", d.motif)).await;
+                    }
+                    _ => {
+                        let extrait: String = commande.chars().take(300).collect();
+                        let h = aplomb_core::docker::empreinte_commande(&commande);
+                        return repondre(&mut client, "403 Forbidden", &format!("commande refusée : {} (commande : {extrait:?}, sha256 {h})", d.motif)).await;
+                    }
                 },
                 Err(e) => return repondre(&mut client, "503 Service Unavailable", &format!("{e} — fail-closed")).await,
             }

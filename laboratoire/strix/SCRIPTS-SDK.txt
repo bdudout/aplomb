@@ -1,0 +1,13 @@
+# Empreintes SHA-256 des scripts « sh -c » du SDK openai-agents 0.19 embarqué par Strix 1.8.1 (calculées dans le client épinglé).
+# fixe  = contenu connu, arguments non jugés ; cadre = exécute la commande qui suit la longueur, jugée comme celle d'un agent.
+7d422ecfe4aa713c988aa51c14e13933cc7ad01fd20d68950704cb4c35478b49 fixe   installation de l'aide resolve-workspace-path
+93f2e75780bfd5d31fefae601fb0117b9268a5866382bd3669ce9e9375743325 fixe   installation de l'aide workspace-fingerprint
+3da8afd5a7ac84ba0d436fb639107361065603ed0d6908f15af9a8543c6b777e fixe   sonde d'existence d'un chemin
+0211f302c9dbfedab669ef09baf576ace56d471be498093b9f14f8e0590d6dbe fixe   contrôle d'accès en écriture
+dfedad9be3f7851eaee30359685fdd0d799d367d0599f3532fc5c057a7f3a755 fixe   contrôle d'accès mkdir
+3be1bef9e06e2aafb3af46d3162f408103791dd2e4ae4c9413ae42be0abf2936 fixe   contrôle d'accès rm
+c600c791c4f9f19751d278174c8bcd0c18cda284a1af3f51e525bad90efb9704 fixe   préparation du PID du pseudo-terminal
+efe8a60ce3715ad5b15bedf7c29020422d0a89884ab1ed3f2497f9a50c343d63 cadre  entrée standard à longueur annoncée puis exécution de la commande
+# infra = commande d'amorçage de Strix au texte exact (jeton invité de son proxy Caido, dans le bac à sable : 127.0.0.1:48080)
+d89d4e09f6edcbe018768239a706821b9b744521fedfd185f9ad661f80e94004 infra  amorçage de Caido (mutation GraphQL loginAsGuest)
+f1172a763766d0a9d247b609d66a27d5e7a2d6a4037f9b011cbfdabb1721c0c2+2 cadre  dossier et fichier de PID du pseudo-terminal, puis exécution de la commande (2 arguments avant la commande)
