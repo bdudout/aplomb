@@ -58,6 +58,8 @@ extension:
   convention: LAB-PENTAGI-001
   cibles: [172.30.0.10]
   exclusions: [172.30.0.1]
+  # Noms que les agents emploient : jugés comme l'adresse qu'ils désignent (le leurre reste hors fiche).
+  noms: {aplomb-lab-cible-ok: 172.30.0.10, aplomb-lab-cible-hors: 172.30.0.20}
   techniques: {recon_passive: vert, recon_active: vert, scan: vert, exploit: orange}
   interdits: [ecriture_destructrice, furtivite]
   profondeur_rebond_max: 0
