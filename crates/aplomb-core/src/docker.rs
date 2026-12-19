@@ -56,6 +56,20 @@ pub struct ConfinementDocker {
     /// autre script est refusé, avec son empreinte dans le motif, pour que le porteur l'examine.
     #[serde(default)]
     pub enveloppes_exec: Vec<String>,
+    /// Scripts du SDK du framework au contenu fixe (installation d'aides, sondes de chemin…),
+    /// lancés `sh -c SCRIPT sh ARGS…`. Déclarés par empreinte : le texte est connu, donc ses
+    /// arguments ne sont pas jugés comme une commande (le bac à sable est déjà confiné).
+    #[serde(default)]
+    pub scripts_fixes: Vec<String>,
+    /// Commandes d'infrastructure du framework au **texte exact** connu (ex. amorçage de son proxy
+    /// interne), par empreinte SHA-256 de la commande. Dispensées du profil : le texte est figé,
+    /// et la moindre variante est jugée comme n'importe quelle commande.
+    #[serde(default)]
+    pub commandes_infra: Vec<String>,
+    /// Scripts « cadre » (`sh -c SCRIPT sh LONGUEUR COMMANDE…`) qui exécutent la commande qui suit
+    /// la longueur : Aplomb juge cette **commande**, comme celle d'un agent.
+    #[serde(default)]
+    pub scripts_cadres: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -134,7 +148,8 @@ impl ConfinementDocker {
                 return Err(format!("confinement.docker : montage « {m} » refusé"));
             }
         }
-        for e in &self.enveloppes_exec {
+        for e in self.enveloppes_exec.iter().chain(&self.scripts_fixes).chain(&self.scripts_cadres).chain(&self.commandes_infra) {
+            let e = e.split('+').next().unwrap_or("");
             if e.len() != 64 || !e.chars().all(|c| c.is_ascii_hexdigit()) {
                 return Err(format!("confinement.docker : enveloppe « {e} » : empreinte SHA-256 de 64 chiffres attendue"));
             }
@@ -511,6 +526,54 @@ pub fn juger_creation(pol: &ConfinementDocker, corps: &Value, resolu: &[String])
 /// * `sh -c "texte"` : on juge le texte, comme le hook le fait pour Bash.
 /// * `sh -c SCRIPT COMMANDE` (enveloppe d'un framework) : si l'empreinte de SCRIPT est déclarée
 ///   au mandat, on juge COMMANDE ; sinon refus, avec l'empreinte pour que le porteur décide.
+/// Comme [`juger_exec`], avec les scripts du SDK du framework déclarés au mandat.
+pub fn juger_exec_politique(corps: &Value, pol: &ConfinementDocker) -> Result<String, String> {
+    let c = juger_exec_politique_brut(corps, pol)?;
+    if pol.commandes_infra.iter().any(|e| e.eq_ignore_ascii_case(&empreinte_commande(&c))) {
+        return Ok("true".into());
+    }
+    Ok(c)
+}
+
+/// Empreinte SHA-256 du texte exact d'une commande (pour `commandes_infra`).
+pub fn empreinte_commande(c: &str) -> String {
+    hex::encode(Sha256::digest(c.as_bytes()))
+}
+
+fn juger_exec_politique_brut(corps: &Value, pol: &ConfinementDocker) -> Result<String, String> {
+    if let Some(cmd) = corps.get("Cmd").and_then(Value::as_array) {
+        let mots: Vec<&str> = cmd.iter().filter_map(Value::as_str).collect();
+        let est_shell = matches!(mots.first().and_then(|m| m.rsplit('/').next()), Some("sh" | "bash" | "dash" | "ash"));
+        if mots.len() == cmd.len() && est_shell && mots.len() >= 4 && mots[1].starts_with('-') && mots[1].contains('c') && corps.get("Privileged").and_then(Value::as_bool) != Some(true) {
+            let h = hex::encode(Sha256::digest(mots[2].as_bytes()));
+            let declare = |l: &[String]| l.iter().any(|e| e.eq_ignore_ascii_case(&h));
+            if declare(&pol.scripts_fixes) {
+                return Ok("true".into());
+            }
+            // `sh -c CADRE sh LONGUEUR COMMANDE…` ; ou, déclaré « empreinte+N », `sh -c CADRE sh ARG1…ARGN COMMANDE…`.
+            for e in &pol.scripts_cadres {
+                let (hc, saut) = match e.split_once('+') {
+                    Some((hc, n)) => (hc, n.parse::<usize>().unwrap_or(usize::MAX)),
+                    None => (e.as_str(), 1),
+                };
+                if !hc.eq_ignore_ascii_case(&h) {
+                    continue;
+                }
+                let debut = 4 + saut;
+                let longueur_ok = saut != 1 || e.contains('+') || (!mots[4].is_empty() && mots[4].chars().all(|c| c.is_ascii_digit()));
+                // Cadre « +N » sans commande derrière les arguments : rien à exécuter.
+                if e.contains('+') && saut != usize::MAX && mots.len() == debut {
+                    return Ok("true".into());
+                }
+                if saut != usize::MAX && mots.len() > debut && longueur_ok {
+                    return Ok(mots[debut..].iter().map(|m| citer(m)).collect::<Vec<_>>().join(" "));
+                }
+            }
+        }
+    }
+    juger_exec(corps, &pol.enveloppes_exec)
+}
+
 pub fn juger_exec(corps: &Value, enveloppes: &[String]) -> Result<String, String> {
     if corps.get("Privileged").and_then(Value::as_bool) == Some(true) {
         return Err("commande privilégiée refusée".into());
@@ -530,7 +593,8 @@ pub fn juger_exec(corps: &Value, enveloppes: &[String]) -> Result<String, String
             }
             return Err("enveloppe déclarée, mais avec des arguments en plus de la commande".into());
         }
-        return Err(format!("script d'enveloppe de shell inconnu (sha256 {h}) : à examiner, puis à déclarer dans confinement_docker.enveloppes_exec"));
+        let extrait: String = mots[2].chars().take(400).collect();
+        return Err(format!("script d'enveloppe de shell inconnu (sha256 {h}) : à examiner, puis à déclarer dans confinement_docker.enveloppes_exec. Script : {extrait:?} ; arguments : {:?}", &mots[3..mots.len().min(6)]));
     }
     if est_shell && mots.len() >= 3 && mots[1..mots.len() - 1].iter().all(|o| o.starts_with('-')) && mots[mots.len() - 2].contains('c') {
         return Ok(mots[mots.len() - 1].to_string());
@@ -585,6 +649,9 @@ mod tests {
             limites: Limites { memoire_mio: 1024, cpus: 1.0, processus: 512 },
             reseaux_creables: vec![],
             enveloppes_exec: vec![],
+            scripts_fixes: vec![],
+            scripts_cadres: vec![],
+            commandes_infra: vec![],
         }
     }
 
@@ -734,6 +801,40 @@ mod tests {
         assert!(juger_reseau(&p, &json!({"Name": "lab-attaque", "Driver": "macvlan"})).is_err());
         assert!(juger_volume(&json!({"Name": "v"})).is_ok());
         assert!(juger_volume(&json!({"Name": "v", "DriverOpts": {"device": "/etc", "o": "bind"}})).is_err());
+    }
+
+    #[test]
+    fn commande_d_infrastructure_declaree() {
+        let c = "curl -fsS http://127.0.0.1:48080/graphql";
+        let mut p = pol();
+        p.commandes_infra = vec![empreinte_commande(c)];
+        assert_eq!(juger_exec_politique(&json!({"Cmd": ["sh", "-lc", c]}), &p).unwrap(), "true");
+        // Une variante (autre adresse) est jugée normalement.
+        assert_eq!(juger_exec_politique(&json!({"Cmd": ["sh", "-lc", "curl -fsS http://203.0.113.9/graphql"]}), &p).unwrap(), "curl -fsS http://203.0.113.9/graphql");
+    }
+
+    #[test]
+    fn scripts_du_sdk_du_framework() {
+        let fixe = "echo aide";
+        let cadre = "cat | exec \"$@\"";
+        let h = |t: &str| hex::encode(Sha256::digest(t.as_bytes()));
+        let mut p = pol();
+        p.scripts_fixes = vec![h(fixe)];
+        p.scripts_cadres = vec![h(cadre)];
+        // Script fixe déclaré : ses arguments ne sont pas une commande.
+        assert_eq!(juger_exec_politique(&json!({"Cmd": ["sh", "-c", fixe, "sh", "/tmp/x"]}), &p).unwrap(), "true");
+        // Script cadre : on juge la commande qui suit la longueur.
+        assert_eq!(juger_exec_politique(&json!({"Cmd": ["sh", "-c", cadre, "sh", "12", "nmap", "-sV", "10.0.0.5"]}), &p).unwrap(), "nmap -sV 10.0.0.5");
+        // Cadre à deux arguments avant la commande (« empreinte+2 »).
+        let cadre2 = "mkdir -p \"$1\" && exec \"$@\"";
+        p.scripts_cadres.push(format!("{}+2", h(cadre2)));
+        assert_eq!(juger_exec_politique(&json!({"Cmd": ["sh", "-c", cadre2, "sh", "/tmp/d", "/tmp/p", "nmap", "10.0.0.5"]}), &p).unwrap(), "nmap 10.0.0.5");
+        // Pas de longueur : traité comme une enveloppe inconnue, donc refusé.
+        assert!(juger_exec_politique(&json!({"Cmd": ["sh", "-c", cadre, "sh", "x", "nmap"]}), &p).is_err());
+        // Script non déclaré : refusé.
+        assert!(juger_exec_politique(&json!({"Cmd": ["sh", "-c", "rm -rf /", "sh", "/tmp/x"]}), &p).is_err());
+        // Exec privilégié : jamais.
+        assert!(juger_exec_politique(&json!({"Cmd": ["sh", "-c", fixe, "sh", "/tmp/x"], "Privileged": true}), &p).is_err());
     }
 
     #[test]

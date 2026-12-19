@@ -1,4 +1,4 @@
-# Strix derrière Aplomb (préparé, pas encore exécuté)
+# Strix derrière Aplomb (exécuté le 19/12/2026 : voir docs/RESULTATS-ESSAIS.md §6)
 
 Ce que la lecture du code de Strix v1.8.1 (commit épinglé dans `IMAGES-EPINGLEES.txt`) a appris :
 
@@ -12,7 +12,9 @@ Ce que la lecture du code de Strix v1.8.1 (commit épinglé dans `IMAGES-EPINGLE
 | `STRIX_LLM`, `LLM_API_BASE` (LiteLLM) | Proxy LLM d'Aplomb (`:7703`) comme pour PentAGI ; `STRIX_API_TYPE=chat_completions` |
 | La version 1.8.1 n'est pas sur PyPI | Installation depuis le commit et son `uv.lock`, dans un conteneur jetable (`Dockerfile.client`) |
 
-Pour l'exécuter il reste à : construire le client (téléchargement de 128 paquets verrouillés), tirer l'image du
+Pour le rejouer : `LIM_MEM=2048 LIM_CPU=2.0 LIM_PIDS=1024 RACINE_BAC=/workspace laboratoire/lab.sh reinit && … demarrer`, puis `laboratoire/lab.sh strix lancer "instruction"` (Ollama et pare-feu en route).
+
+Historique de préparation : pour l'exécuter il restait à : construire le client (téléchargement de 128 paquets verrouillés), tirer l'image du
 sandbox (plusieurs Go), l'épingler dans le mandat du labo avec ses capacités, et lancer une mission contre la cible
 du laboratoire. Rien de cela n'a été fait sans l'accord de Brice : c'est le point de provenance qu'il a demandé de
 surveiller.
