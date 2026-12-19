@@ -44,6 +44,8 @@ Rejouez-le chez vous en quelques secondes, sans modèle (Docker et `cargo` requi
 | **Aplomb Watch** | Journal scellé, vue technique, export Mermaid, puis indicateurs pour le management | journal, flux en direct, vue chaînée et file de revue faits |
 | **Aplomb Pentest** | Profil P : test d'intrusion autorisé, borné par la fiche d'autorisation signée au mandat (portage de CLUSA) | fait (J4) |
 
+Tous les essais menés (tests, PentAGI réel, démonstration, banc de modèles) sont consignés, avec leurs limites, dans [docs/RESULTATS-ESSAIS.md](docs/RESULTATS-ESSAIS.md).
+
 ## Ce qu'Aplomb est — et n'est pas
 
 **Aplomb n'est pas un nouvel outil de test d'intrusion.** Il n'attaque rien. C'est un
