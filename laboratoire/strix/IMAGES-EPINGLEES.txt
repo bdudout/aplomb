@@ -1,0 +1,7 @@
+# Strix : tout ce qu'on utilise est épinglé. Relevé le 19/12/2026 (métadonnées seules, rien n'a été téléchargé).
+code        github.com/usestrix/strix  tag v1.8.1  commit 0ac7e0ee646a00a29edbd771ef265141e39dc207  (Apache-2.0)
+pypi        strix-agent : la version 1.8.1 n'est PAS sur PyPI (dernière : 1.8.0, sans attestation). On n'installe donc pas depuis PyPI.
+dependances uv.lock du commit ci-dessus : 128 paquets verrouillés avec leurs empreintes (litellm 1.112.2…) ; installation « uv sync --frozen » seulement
+sandbox     ghcr.io/usestrix/strix-sandbox:1.4.2  index sha256:3f1bf575830745935d8102aadcf70de66e4c3df174ecc375c715c51bf81ca719
+            linux/arm64 sha256:5854fde88e0448e9e5a280ee3016993a0508538951eb79601d205fd6b1aaecc2   (Kali, plusieurs Go)
+python      python:3.12-slim  sha256:83a3d520b9b3bb2e3e81f8fec33f263e4f51c64f08673e16aba0830a2d4a5a4b

@@ -126,7 +126,14 @@ le fork cloné au commit `7c8d1e7d9b` (dix commits, les neuf derniers sont de pe
 compilation) ; la compilation et l'exécution de ce code tiers attendent l'accord de Brice. Trois variantes non
 officielles (« abliterated », « heretic », etc.) existent sur Hugging Face : ne pas les utiliser.
 
-## 6. Limites connues (à citer avec les résultats)
+## 6. Strix (19/12) : lu, pas exécuté
+
+Lecture du code de Strix v1.8.1 (détails dans `laboratoire/strix/README.md`). Résultat concret : Strix ajoute au sandbox
+`host.docker.internal → host-gateway`, qui ouvre la machine hôte (donc Aplomb) par un chemin que le pare-feu ne voit pas.
+Le daemon filtrant retire désormais ces entrées (`ExtraHosts` : `host-gateway`, bouclage, lien local), avec un test.
+L'exécution réelle de Strix attend l'accord de Brice : 128 paquets Python et une image Kali de plusieurs Go à télécharger.
+
+## 7. Limites connues (à citer avec les résultats)
 
 - Un seul framework éprouvé (PentAGI) ; Strix reste à faire.
 - La décision avant exécution sur le proxy LLM n'est pas faite : la prévention vient du daemon Docker et du pare-feu.

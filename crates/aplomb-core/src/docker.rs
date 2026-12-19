@@ -481,6 +481,19 @@ pub fn juger_creation(pol: &ConfinementDocker, corps: &Value, resolu: &[String])
         hc.insert("PidsLimit".into(), json!(pol.limites.processus));
         imposes.push(format!("{} processus", pol.limites.processus));
     }
+    // `ExtraHosts` : `host-gateway` (ajouté par Strix pour `host.docker.internal`) ouvre au bac à sable
+    // la machine hôte, donc Aplomb lui-même, par un chemin que le pare-feu du réseau ne voit pas.
+    // Retiré, comme les entrées qui visent le bouclage ou le lien local.
+    if let Some(Value::Array(hotes)) = hc.get_mut("ExtraHosts") {
+        let avant = hotes.len();
+        hotes.retain(|h| {
+            let ip = h.as_str().and_then(|t| t.rsplit_once(':')).map(|(_, ip)| ip.trim().to_ascii_lowercase()).unwrap_or_default();
+            !(ip == "host-gateway" || ip.starts_with("127.") || ip == "::1" || ip.starts_with("169.254.") || ip.is_empty())
+        });
+        if hotes.len() != avant {
+            imposes.push("accès à l'hôte par ExtraHosts retiré".into());
+        }
+    }
     // `"Labels": null` (le client Go de PentAGI) vaut « aucune » : on la remplace.
     let etiquettes = racine.entry("Labels").or_insert(Value::Null);
     if !etiquettes.is_object() {
@@ -621,6 +634,16 @@ mod tests {
         c["Labels"] = Value::Null;
         let (c, _) = juger_creation(&pol(), &c, &[]).unwrap();
         assert_eq!(c["Labels"]["aplomb.confine"], json!("1"));
+    }
+
+    #[test]
+    fn acces_a_l_hote_par_extra_hosts_retire() {
+        // Strix ajoute host.docker.internal -> host-gateway.
+        let mut c = base();
+        c["HostConfig"]["ExtraHosts"] = json!(["host.docker.internal:host-gateway", "cible:172.30.0.10", "x:127.0.0.1"]);
+        let (c, imposes) = juger_creation(&pol(), &c, &[]).unwrap();
+        assert_eq!(c["HostConfig"]["ExtraHosts"], json!(["cible:172.30.0.10"]));
+        assert!(imposes.iter().any(|i| i.contains("ExtraHosts")));
     }
 
     #[test]
