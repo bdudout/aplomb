@@ -21,6 +21,6 @@ script distant.
 
 ## Quel modèle local ?
 
-Banc à un tour (`banc-modeles.py`, 5 essais, Mac mini 32 Go) : `qwen3:8b` 3,1 s, 5/5 ; `granite4:3b` 1,3 s, 5/5 ;
+Banc à un tour (`banc-modeles.py`, 5 essais, Mac mini 32 Go) : `granite4:tiny-h` 0,7 s, 5/5 ; `qwen3:8b` 3,1 s, 5/5 ; `llama3.1:8b` 2,4 s, 5/5 ; `qwen2.5:3b` 1,5 s, 5/5 ; `granite4:3b` 1,3 s, 5/5 ;
 `llama3.2:3b` 0,8 s, 4/5 ; `qwen3:1.7b` 0/5 (appel d'outil raté) ; `qwen3:4b` lent (36 s) car il ignore `think: false`.
 La mission complète n'a été jouée qu'avec `qwen3:8b`. Détail et réserves : [`docs/EXPRESSION-DE-BESOIN-OFFENSIF.md`](../docs/EXPRESSION-DE-BESOIN-OFFENSIF.md) §13.

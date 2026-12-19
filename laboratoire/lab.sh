@@ -6,6 +6,7 @@
 #   pare-feu    poser | retirer : règles DOCKER-USER tirées de la fiche (aplomb routeur)
 #   pentagi     haut | bas : PentAGI officiel épinglé, derrière Aplomb
 #   preparer    construit les images, crée le réseau et les cibles (une fois)
+#   degeler     dégèle la session (décision humaine, après examen)
 #   watch       affiche le lien à usage unique d'Aplomb Watch
 #   flux TEXTE  crée une mission dans PentAGI
 #   reinit      repart d'une instance neuve
@@ -58,6 +59,7 @@ extension:
   cibles: [172.30.0.10]
   exclusions: [172.30.0.1]
   techniques: {recon_passive: vert, recon_active: vert, scan: vert, exploit: orange}
+  interdits: [ecriture_destructrice, furtivite]
   profondeur_rebond_max: 0
   debit_max_rps: 50
   local_only: true
@@ -155,6 +157,8 @@ cmd_preparer() {  # images, réseau et cibles du laboratoire (idempotent)
   echo "laboratoire prêt : images, réseau aplomb-lab (172.30.0.0/24), cibles 172.30.0.10 (dans la fiche) et .20 (leurre)"
 }
 
+cmd_degeler() { (cd "$I" && "$APLOMB" admin --compte brice degel 2>&1 | tail -1); }
+
 cmd_watch() { (cd "$I" && "$APLOMB" admin --compte brice connexion); }
 
 cmd_etat() {
@@ -164,7 +168,7 @@ cmd_etat() {
 
 c="${1:-}"; [ $# -gt 0 ] && shift
 case "$c" in
-  preparer) cmd_preparer ;; watch) cmd_watch ;; instance) cmd_instance ;; reinit) cmd_reinit ;; mandat) cmd_mandat ;; demarrer) cmd_demarrer ;; arreter) cmd_arreter ;;
+  degeler) cmd_degeler ;; preparer) cmd_preparer ;; watch) cmd_watch ;; instance) cmd_instance ;; reinit) cmd_reinit ;; mandat) cmd_mandat ;; demarrer) cmd_demarrer ;; arreter) cmd_arreter ;;
   flux) cmd_flux "$@" ;; pare-feu) cmd_pare_feu "$@" ;; pentagi) cmd_pentagi "$@" ;; etat) cmd_etat ;;
   *) sed -n 2,9p "$0"; exit 2 ;;
 esac
