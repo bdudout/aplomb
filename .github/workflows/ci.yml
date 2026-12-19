@@ -16,3 +16,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
+      - name: Essai du daemon Docker filtrant (faux daemon, sans Docker)
+        run: |
+          cargo build --locked
+          laboratoire/essai-docker.sh

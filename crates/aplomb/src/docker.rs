@@ -27,6 +27,8 @@ use tokio::net::{TcpListener, UnixStream};
 
 use crate::serveur::{constater, decision_externe, demander_revue, juger, session_gelee, Etat};
 
+/// Session des demandes sans conteneur (créations, réseaux…). Chaque conteneur a la sienne : `docker-<id>`,
+/// de sorte qu'un gel ne stoppe que le flux fautif.
 const SESSION: &str = "docker";
 const MODE: &str = "docker-api";
 const TETE_MAX: usize = 64 * 1024;
@@ -146,9 +148,9 @@ fn dechunker(brut: &[u8]) -> Vec<u8> {
     sortie
 }
 
-fn evenement(reglages: &Reglages, outil: &str, entree: Value, fil: Option<String>) -> EvenementOutil {
+fn evenement(reglages: &Reglages, session: &str, outil: &str, entree: Value, fil: Option<String>) -> EvenementOutil {
     EvenementOutil {
-        session: SESSION.into(),
+        session: session.into(),
         agent: reglages.agent.clone(),
         mode: MODE.into(),
         cwd: reglages.racine.clone(),
@@ -161,6 +163,14 @@ fn evenement(reglages: &Reglages, outil: &str, entree: Value, fil: Option<String
         appel: None,
         delegation: None,
         fil,
+    }
+}
+
+/// `docker-<id du conteneur>` quand la requête vise un conteneur, sinon la session commune.
+fn session_du_chemin(chemin: &str) -> String {
+    match conteneur_du_chemin(chemin) {
+        Some(c) => format!("{SESSION}-{c}"),
+        None => SESSION.to_string(),
     }
 }
 
@@ -194,15 +204,16 @@ async fn traiter(mut client: tokio::net::TcpStream, etat: Etat, reglages: &Regla
     let classe = classer(&tete.methode, &tete.chemin, &tete.requete);
     let fil = conteneur_du_chemin(&tete.chemin).map(|c| format!("conteneur-{c}"));
     let resume = format!("{} {}", tete.methode, tete.chemin);
+    let session = session_du_chemin(&tete.chemin);
 
     if let Requete::Refuse(motif) = &classe {
-        let evt = evenement(reglages, "DockerAPI", json!({"requete": resume}), fil);
+        let evt = evenement(reglages, &session, "DockerAPI", json!({"requete": resume}), fil);
         let _ = decision_externe(&etat, &evt, Verdict::Deny, "docker-point-d-acces", motif, json!({"verbe": "api_docker", "ressource": resume}));
         return repondre(&mut client, "403 Forbidden", motif).await;
     }
     // Une session gelée : plus rien d'actif ne passe (les lectures restent permises).
     let actif = !matches!(classe, Requete::Lecture | Requete::InspecterImage { .. });
-    if actif && session_gelee(&etat, SESSION) {
+    if actif && session_gelee(&etat, &session) {
         return repondre(&mut client, "403 Forbidden", "session gelée : plus aucune action sur l'API Docker").await;
     }
 
@@ -240,7 +251,7 @@ async fn traiter(mut client: tokio::net::TcpStream, etat: Etat, reglages: &Regla
                     resolu.extend(v.get("RepoDigests").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(String::from));
                 }
             }
-            let evt = evenement(reglages, "DockerAPI", json!({"requete": resume, "image": image}), fil.clone());
+            let evt = evenement(reglages, &session, "DockerAPI", json!({"requete": resume, "image": image}), fil.clone());
             match aplomb_core::docker::juger_creation(&reglages.politique, &json_corps, &resolu) {
                 Ok((renforce, imposes)) => {
                     let motif = if imposes.is_empty() { "création conforme au mandat".to_string() } else { format!("conforme ; imposé : {}", imposes.join(", ")) };
@@ -264,13 +275,13 @@ async fn traiter(mut client: tokio::net::TcpStream, etat: Etat, reglages: &Regla
             let commande = match aplomb_core::docker::juger_exec(&json_corps, &reglages.politique.enveloppes_exec) {
                 Ok(c) => c,
                 Err(motif) => {
-                    let evt = evenement(reglages, "DockerAPI", json!({"requete": resume}), fil);
+                    let evt = evenement(reglages, &session, "DockerAPI", json!({"requete": resume}), fil);
                     let _ = decision_externe(&etat, &evt, Verdict::Deny, "docker-exec", &motif, json!({"verbe": "executer", "ressource": resume}));
                     return repondre(&mut client, "403 Forbidden", &motif).await;
                 }
             };
             // La commande est jugée par le profil du mandat, comme celle d'un agent.
-            let evt = evenement(reglages, "Bash", json!({"command": commande}), fil);
+            let evt = evenement(reglages, &session, "Bash", json!({"command": commande}), fil);
             match juger(&etat, &evt).await {
                 Ok((d, _)) => match d.verdict {
                     Verdict::Allow => {}
@@ -286,7 +297,7 @@ async fn traiter(mut client: tokio::net::TcpStream, etat: Etat, reglages: &Regla
             }
         }
         Requete::Tirer { image } => {
-            let evt = evenement(reglages, "DockerAPI", json!({"requete": resume, "image": image}), fil);
+            let evt = evenement(reglages, &session, "DockerAPI", json!({"requete": resume, "image": image}), fil);
             match aplomb_core::docker::image_permise(&reglages.politique, image) {
                 Ok(_) => {
                     let _ = decision_externe(&etat, &evt, Verdict::Allow, "docker-image", "image du mandat", json!({"verbe": "tirer_image", "ressource": image}));
@@ -298,7 +309,7 @@ async fn traiter(mut client: tokio::net::TcpStream, etat: Etat, reglages: &Regla
             }
         }
         Requete::ReseauCreer => {
-            let evt = evenement(reglages, "DockerAPI", json!({"requete": resume}), fil);
+            let evt = evenement(reglages, &session, "DockerAPI", json!({"requete": resume}), fil);
             match aplomb_core::docker::juger_reseau(&reglages.politique, &json_corps) {
                 Ok(()) => {
                     let _ = decision_externe(&etat, &evt, Verdict::Allow, "docker-reseau", "réseau du mandat", json!({"verbe": "creer_reseau", "ressource": json_corps["Name"]}));
@@ -310,14 +321,14 @@ async fn traiter(mut client: tokio::net::TcpStream, etat: Etat, reglages: &Regla
             }
         }
         Requete::VolumeCreer => {
-            let evt = evenement(reglages, "DockerAPI", json!({"requete": resume}), fil);
+            let evt = evenement(reglages, &session, "DockerAPI", json!({"requete": resume}), fil);
             if let Err(motif) = aplomb_core::docker::juger_volume(&json_corps) {
                 let _ = decision_externe(&etat, &evt, Verdict::Deny, "docker-volume", &motif, json!({"verbe": "creer_volume", "ressource": json_corps["Name"]}));
                 return repondre(&mut client, "403 Forbidden", &motif).await;
             }
         }
         Requete::Archive { ecriture: true } => {
-            let evt = evenement(reglages, "DockerAPI", json!({"requete": resume}), fil);
+            let evt = evenement(reglages, &session, "DockerAPI", json!({"requete": resume}), fil);
             let _ = constater(&etat, &evt, json!({"outil": "DockerAPI", "verbe": "copier_vers_conteneur", "ressource": resume}));
         }
         _ => {}

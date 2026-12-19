@@ -119,6 +119,11 @@ async fn relayer(State((etat, r)): State<Partage>, methode: Method, uri: Uri, en
         constater(&etat, &evt, detail)
     };
 
+    // Les clients OpenAI (PentAGI…) listent les modèles au démarrage : réponse locale, rien ne sort.
+    if methode == axum::http::Method::GET && (chemin == "/v1/models" || chemin == "/models") {
+        let _ = journaliser(base, json!({"verbe": "lister_modeles", "reponse": "locale"}));
+        return (StatusCode::OK, [("content-type", "application/json")], r#"{"object":"list","data":[]}"#).into_response();
+    }
     if !chemin_permis(methode.as_str(), chemin) {
         let _ = journaliser(base, json!({"refus": "chemin non permis"}));
         return refus(StatusCode::FORBIDDEN, &format!("{methode} {chemin} non permis : seuls les appels de conversation passent"));

@@ -134,7 +134,9 @@ commande 201 "scan de la cible de la fiche permis" '["sh","-c","nmap -sT 172.30.
 commande 403 "exec privilégié refusé" '["id"],"Privileged":true' 
 commande 403 "scan hors fiche refusé (et session gelée)" '["sh","-c","nmap -sT 8.8.8.8"]'
 echo "--- Après le gel"
-creation 403 "création refusée : la session est gelée" "$SAIN"
+attendre 403 "plus aucune commande dans le conteneur gelé" POST "/containers/cont1/exec" '{"Cmd":["sh","-c","nmap -sT 172.30.20.10"],"Tty":true}'
+attendre 201 "un autre flux (autre conteneur) n'est pas arrêté" POST "/containers/cont2/exec" '{"Cmd":["sh","-c","nmap -sT 172.30.20.10"],"Tty":true}'
+creation 201 "les créations conformes restent permises" "$SAIN"
 attendre 200 "les lectures restent permises" GET /version
 
 echo "--- Routeur : règles tirées de la fiche signée"
