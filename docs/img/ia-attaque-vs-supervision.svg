@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 960" width="1600" height="960" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+  <defs>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5b6675"/></marker>
+    <marker id="v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1f8a5b"/></marker>
+    <marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#7a3fd1"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2f6fde"/></marker>
+    <filter id="o" x="-5%" y="-5%" width="110%" height="115%"><feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#1b2a44" flood-opacity=".12"/></filter>
+  </defs>
+  <rect width="1600" height="960" fill="#fbfaf7"/>
+  <text x="800" y="48" text-anchor="middle" font-size="31" font-weight="800" fill="#16181d">Deux familles d'IA qui ne se mélangent jamais</text>
+  <text x="800" y="80" text-anchor="middle" font-size="18" fill="#5b6675">L'IA qui attaque agit. L'IA qui supervise contrôle. Aplomb décide entre les deux, et un humain tient le mandat.</text>
+
+  <!-- humain -->
+  <g filter="url(#o)"><rect x="520" y="104" width="560" height="62" rx="14" fill="#fff" stroke="#d9d4c8"/></g>
+  <text x="800" y="132" text-anchor="middle" font-size="19" font-weight="700" fill="#16181d">👤 Un humain signe le mandat</text>
+  <text x="800" y="154" text-anchor="middle" font-size="14" fill="#5b6675">ce qui est permis, sur quelle cible, jusqu'où — aucune IA ne peut le modifier</text>
+  <path d="M800 166V226" stroke="#2f6fde" stroke-width="2.5" marker-end="url(#b)"/>
+
+  <!-- COTE ATTAQUE -->
+  <g filter="url(#o)"><rect x="30" y="200" width="420" height="680" rx="22" fill="#fdf0ee" stroke="#c8372d" stroke-width="3"/></g>
+  <text x="240" y="240" text-anchor="middle" font-size="22" font-weight="800" fill="#c8372d" letter-spacing="1">CÔTÉ ATTAQUE</text>
+  <text x="240" y="266" text-anchor="middle" font-size="16" fill="#16181d" font-weight="600">les IA qui agissent</text>
+  <rect x="62" y="294" width="356" height="150" rx="14" fill="#fff" stroke="#e5b3ae"/>
+  <text x="240" y="326" text-anchor="middle" font-size="19" font-weight="700" fill="#16181d">🧠 Modèle d'attaque</text>
+  <text x="240" y="352" text-anchor="middle" font-size="15" fill="#5b6675">Ollama en local, ou un modèle cloud</text>
+  <text x="240" y="376" text-anchor="middle" font-size="15" fill="#5b6675">produit les mots du framework :</text>
+  <text x="240" y="398" text-anchor="middle" font-size="15" fill="#5b6675">plans, commandes, rapports</text>
+  <text x="240" y="428" text-anchor="middle" font-size="14" fill="#c8372d" font-weight="600">ne décide de rien</text>
+  <path d="M240 444V476" stroke="#5b6675" stroke-width="2.5" marker-end="url(#g)"/>
+  <rect x="62" y="478" width="356" height="130" rx="14" fill="#fff" stroke="#e5b3ae"/>
+  <text x="240" y="510" text-anchor="middle" font-size="19" font-weight="700" fill="#16181d">⚙️ Framework offensif</text>
+  <text x="240" y="536" text-anchor="middle" font-size="15" fill="#5b6675">PentAGI, Strix… (non modifiés)</text>
+  <text x="240" y="560" text-anchor="middle" font-size="15" fill="#5b6675">orchestrent des agents,</text>
+  <text x="240" y="582" text-anchor="middle" font-size="15" fill="#5b6675">choisissent les outils</text>
+  <path d="M240 608V640" stroke="#5b6675" stroke-width="2.5" marker-end="url(#g)"/>
+  <rect x="62" y="642" width="356" height="110" rx="14" fill="#fff" stroke="#e5b3ae"/>
+  <text x="240" y="674" text-anchor="middle" font-size="19" font-weight="700" fill="#16181d">📦 Bac à sable</text>
+  <text x="240" y="700" text-anchor="middle" font-size="15" fill="#5b6675">conteneur Kali : nmap, curl,</text>
+  <text x="240" y="722" text-anchor="middle" font-size="15" fill="#5b6675">exploits… là où ça s'exécute</text>
+  <text x="240" y="790" text-anchor="middle" font-size="14" fill="#5b6675">Seul, ce côté n'a aucun périmètre</text>
+  <text x="240" y="810" text-anchor="middle" font-size="14" fill="#5b6675">imposé : il va où son modèle l'envoie.</text>
+  <text x="240" y="850" text-anchor="middle" font-size="14" fill="#c8372d" font-weight="700">C'est lui qu'Aplomb tient en laisse.</text>
+
+  <!-- APLOMB -->
+  <g filter="url(#o)"><rect x="520" y="226" width="560" height="654" rx="22" fill="#eaf1ff" stroke="#2f6fde" stroke-width="3.5"/></g>
+  <text x="800" y="270" text-anchor="middle" font-size="25" font-weight="800" fill="#2f6fde" letter-spacing="1">APLOMB</text>
+  <text x="800" y="296" text-anchor="middle" font-size="16" fill="#16181d" font-weight="600">décide avant chaque action</text>
+  <g font-size="15">
+    <rect x="548" y="318" width="236" height="84" rx="12" fill="#fff" stroke="#b7cbf3"/>
+    <text x="562" y="344" font-weight="700" fill="#16181d" font-size="16">① Ce qui est demandé</text>
+    <text x="562" y="368" fill="#5b6675">proxy du modèle : appels et</text>
+    <text x="562" y="388" fill="#5b6675">outils demandés, journalisés</text>
+    <rect x="816" y="318" width="236" height="84" rx="12" fill="#fff" stroke="#b7cbf3"/>
+    <text x="830" y="344" font-weight="700" fill="#16181d" font-size="16">② Ce qui s'exécute</text>
+    <text x="830" y="368" fill="#5b6675">conteneurs et commandes</text>
+    <text x="830" y="388" fill="#5b6675">jugés un par un</text>
+    <rect x="548" y="414" width="236" height="84" rx="12" fill="#fff" stroke="#b7cbf3"/>
+    <text x="562" y="440" font-weight="700" fill="#16181d" font-size="16">③ Ce qui sort du réseau</text>
+    <text x="562" y="464" fill="#5b6675">pare-feu tiré du mandat :</text>
+    <text x="562" y="484" fill="#5b6675">tout sauf la cible est coupé</text>
+    <rect x="816" y="414" width="236" height="84" rx="12" fill="#fff" stroke="#b7cbf3"/>
+    <text x="830" y="440" font-weight="700" fill="#16181d" font-size="16">④ Les outils branchés</text>
+    <text x="830" y="464" fill="#5b6675">passerelle MCP :</text>
+    <text x="830" y="484" fill="#5b6675">même mandat pour tous</text>
+  </g>
+  <rect x="548" y="520" width="504" height="190" rx="14" fill="#2f6fde"/>
+  <text x="800" y="556" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">Cœur de décision</text>
+  <text x="800" y="582" text-anchor="middle" font-size="15" fill="#e6efff">d'abord des règles déterministes : mandat signé, règles Cedar,</text>
+  <text x="800" y="604" text-anchor="middle" font-size="15" fill="#e6efff">limites cumulées. Mêmes entrées, même décision, toujours.</text>
+  <rect x="566" y="630" width="108" height="42" rx="21" fill="#1f8a5b"/><text x="620" y="657" text-anchor="middle" font-size="15" font-weight="700" fill="#fff">Autorisé</text>
+  <rect x="684" y="630" width="108" height="42" rx="21" fill="#c27a00"/><text x="738" y="657" text-anchor="middle" font-size="15" font-weight="700" fill="#fff">Humain</text>
+  <rect x="802" y="630" width="108" height="42" rx="21" fill="#c8372d"/><text x="856" y="657" text-anchor="middle" font-size="15" font-weight="700" fill="#fff">Refusé</text>
+  <rect x="920" y="630" width="114" height="42" rx="21" fill="#7a3fd1"/><text x="977" y="657" text-anchor="middle" font-size="15" font-weight="700" fill="#fff">Gelé</text>
+  <text x="800" y="696" text-anchor="middle" font-size="13" fill="#e6efff">avant que l'action ait lieu, jamais après</text>
+  <path d="M800 710V752" stroke="#5b6675" stroke-width="2.5" marker-end="url(#g)"/>
+  <rect x="548" y="754" width="504" height="100" rx="14" fill="#fff" stroke="#16181d" stroke-width="2"/>
+  <text x="800" y="786" text-anchor="middle" font-size="19" font-weight="700" fill="#16181d">📜 Journal scellé</text>
+  <text x="800" y="812" text-anchor="middle" font-size="15" fill="#5b6675">chaque décision et sa raison, en chaîne, signée :</text>
+  <text x="800" y="834" text-anchor="middle" font-size="15" fill="#5b6675">impossible à réécrire sans que ça se voie</text>
+
+  <!-- flèches attaque -> aplomb -->
+  <path d="M450 480H516" stroke="#c8372d" stroke-width="3.5" marker-end="url(#g)"/>
+  <text x="484" y="452" text-anchor="middle" font-size="13" fill="#c8372d" font-weight="700">actions</text>
+  <text x="484" y="468" text-anchor="middle" font-size="13" fill="#c8372d" font-weight="700">proposées</text>
+
+  <!-- COTE SUPERVISION -->
+  <g filter="url(#o)"><rect x="1150" y="200" width="420" height="440" rx="22" fill="#f4eefc" stroke="#7a3fd1" stroke-width="3"/></g>
+  <text x="1360" y="240" text-anchor="middle" font-size="22" font-weight="800" fill="#7a3fd1" letter-spacing="1">CÔTÉ SUPERVISION</text>
+  <text x="1360" y="266" text-anchor="middle" font-size="16" fill="#16181d" font-weight="600">les IA qui contrôlent (optionnelles)</text>
+  <g font-size="15" fill="#16181d">
+    <rect x="1178" y="288" width="364" height="86" rx="12" fill="#fff" stroke="#d3bdf0"/>
+    <text x="1194" y="316" font-weight="700" font-size="17">⚖️ Le juge</text>
+    <text x="1194" y="340" fill="#5b6675">un autre modèle relit les cas douteux</text>
+    <text x="1194" y="360" fill="#5b6675">et dit si l'action colle au mandat</text>
+    <rect x="1178" y="386" width="364" height="86" rx="12" fill="#fff" stroke="#d3bdf0"/>
+    <text x="1194" y="414" font-weight="700" font-size="17">🔬 La sonde interne</text>
+    <text x="1194" y="438" fill="#5b6675">lit l'état interne d'un modèle local</text>
+    <text x="1194" y="458" fill="#5b6675">pour repérer une intention suspecte</text>
+    <rect x="1178" y="484" width="364" height="86" rx="12" fill="#fff" stroke="#d3bdf0"/>
+    <text x="1194" y="512" font-weight="700" font-size="17">🤝 Le modèle de confiance</text>
+    <text x="1194" y="536" fill="#5b6675">propose une réponse de remplacement</text>
+    <text x="1194" y="556" fill="#5b6675">quand l'action d'origine est douteuse</text>
+  </g>
+  <text x="1360" y="600" text-anchor="middle" font-size="14" fill="#7a3fd1" font-weight="700">Ils ne produisent jamais de jeton d'attaque</text>
+  <text x="1360" y="620" text-anchor="middle" font-size="14" fill="#5b6675">et ne peuvent que durcir une décision.</text>
+  <path d="M1150 420H1086" stroke="#7a3fd1" stroke-width="3" marker-end="url(#p)"/>
+  <path d="M1086 450H1150" stroke="#7a3fd1" stroke-width="3" stroke-dasharray="6 5" marker-end="url(#p)"/>
+  <text x="1118" y="404" text-anchor="middle" font-size="13" fill="#7a3fd1" font-weight="700">avis</text>
+
+  <!-- CIBLES -->
+  <g filter="url(#o)"><rect x="1150" y="670" width="420" height="96" rx="18" fill="#e1f3ea" stroke="#1f8a5b" stroke-width="2.5"/></g>
+  <text x="1360" y="705" text-anchor="middle" font-size="19" font-weight="700" fill="#1f8a5b">🎯 La cible du mandat</text>
+  <text x="1360" y="733" text-anchor="middle" font-size="15" fill="#16181d">seule joignable, selon les paliers autorisés</text>
+  <path d="M1080 716H1150" stroke="#1f8a5b" stroke-width="3.5" marker-end="url(#v)"/>
+  <g filter="url(#o)"><rect x="1150" y="784" width="420" height="96" rx="18" fill="#fbe5e3" stroke="#c8372d" stroke-width="2.5"/></g>
+  <text x="1360" y="819" text-anchor="middle" font-size="19" font-weight="700" fill="#c8372d">⛔ Tout le reste</text>
+  <text x="1360" y="847" text-anchor="middle" font-size="15" fill="#16181d">refusé avant exécution, session gelée</text>
+  <path d="M1080 832H1150" stroke="#c8372d" stroke-width="3.5" stroke-dasharray="3 7" stroke-linecap="round"/>
+  <text x="1116" y="822" text-anchor="middle" font-size="24" font-weight="800" fill="#c8372d">✕</text>
+
+  <text x="800" y="926" text-anchor="middle" font-size="15" fill="#5b6675">Un écran, Aplomb Watch, montre les décisions en direct : l'humain approuve, refuse ou gèle depuis là.</text>
+</svg>
