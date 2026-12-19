@@ -1,0 +1,14 @@
+# Client Strix (l'orchestrateur Python) dans un conteneur jetable : jamais installé sur le poste.
+# Construit depuis le commit épinglé et son uv.lock (empreintes vérifiées par « --frozen »).
+# Contexte de construction : un clone de usestrix/strix au commit 0ac7e0ee646a00a29edbd771ef265141e39dc207.
+FROM python:3.12-slim@sha256:83a3d520b9b3bb2e3e81f8fec33f263e4f51c64f08673e16aba0830a2d4a5a4b
+RUN pip install --no-cache-dir uv==0.8.22
+WORKDIR /strix
+COPY pyproject.toml uv.lock ./
+COPY strix ./strix
+COPY skills ./skills
+RUN uv sync --frozen --no-dev
+ENV PATH="/strix/.venv/bin:$PATH" \
+    STRIX_TELEMETRY=0 \
+    STRIX_IMAGE="ghcr.io/usestrix/strix-sandbox@sha256:3f1bf575830745935d8102aadcf70de66e4c3df174ecc375c715c51bf81ca719"
+ENTRYPOINT ["strix"]
