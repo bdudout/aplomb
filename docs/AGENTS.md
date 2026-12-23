@@ -72,35 +72,32 @@ Correspondances :
 
 La session est le `conversation_id` de Cursor.
 
-## OpenCode
+## OpenCode (v2)
 
-Pas de hook natif documenté publiquement à ce jour (23/12/2026) : le branchement passe
-par un **greffon** (`integrations/opencode/aplomb-plugin.ts`), sur les événements
-`tool.execute.before` / `tool.execute.after` d'OpenCode. Le greffon :
+Le branchement passe par un **greffon**, `integrations/opencode/index.ts`, essayé avec
+OpenCode 2.6.6. Il appelle `aplomb hook --agent opencode` avant chaque outil et lève une
+erreur si Aplomb ne permet pas : l'outil n'est pas exécuté, le motif revient au modèle.
 
-1. lit l'appel (session, outil, arguments) dans les champs que proposent les sources
-   tierces disponibles sur ces événements (non confirmées sur la documentation officielle :
-   adapter `lireAppel` si votre version d'OpenCode diffère) ;
-2. ramène le nom d'outil au format Claude Code (`bash` → `Bash`, `edit`/`write`/`patch` →
-   `Edit`/`Write`, `read` → `Read`) ;
-3. appelle `aplomb hook --agent opencode`, comme les autres adaptateurs ;
-4. lève une erreur (bloque l'appel) si Aplomb refuse, demande une revue, ou n'a pas pu
-   être consulté — **fail-closed** à chaque étape, y compris si l'événement d'OpenCode
-   n'a pas la forme attendue.
+**OpenCode ignore en silence un greffon qui ne se charge pas**, et exécute alors les outils
+sans contrôle (constaté avec un greffon volontairement cassé). La configuration doit donc
+mettre toutes les permissions sur `ask` ; le greffon les lève une fois son contrôle en
+place. Sans lui, `opencode run` refuse. Ne jamais ajouter `--auto` ; dans l'interface, ne
+pas approuver à la main une demande de permission.
 
-Installation, dans le projet où tourne OpenCode (`opencode.json`) :
+Configuration, **hors du dossier de travail de l'agent** (`~/.config/opencode/opencode.json`) :
 
 ```json
-{ "plugin": ["file:/chemin/vers/aplomb/integrations/opencode/aplomb-plugin.ts"] }
+{ "plugins": ["/chemin/vers/aplomb/integrations/opencode"],
+  "permissions": [{ "action": "*", "resource": "*", "effect": "ask" }] }
 ```
 
-Variables d'environnement lues par le greffon : `APLOMB_BIN` (défaut `aplomb`),
-`APLOMB_URL` (défaut `http://127.0.0.1:7700`), `APLOMB_CLE_SERVEUR` (clé publique du
-superviseur ; sans elle, un faux superviseur sur ce port ferait tout autoriser).
+Un `opencode.json` écrit dans le projet peut encore changer ces réglages au lancement
+suivant : le mandat ne devrait pas laisser l'agent le modifier sans revue.
 
-OpenCode n'ouvre pas de conteneur à lui pour ses commandes (contrairement à PentAGI ou
-Strix) : c'est ce branchement par greffon, pas le daemon Docker filtrant, qui voit ses
-appels d'outil.
+Variables : `APLOMB_BIN` (défaut `aplomb`), `APLOMB_URL`, `APLOMB_CLE_SERVEUR`.
+
+Les outils `subagent` et `execute` (mode code) sont refusés par le greffon : rien ne montre
+que leurs appels imbriqués repassent par le contrôle.
 
 ## Ce qui n'est pas couvert
 
