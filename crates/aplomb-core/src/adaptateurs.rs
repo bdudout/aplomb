@@ -8,6 +8,7 @@
 //! | Claude Code | `PreToolUse`, `PostToolUse` | `ask` : l'utilisateur confirme |
 //! | Codex CLI | `PreToolUse`, `PostToolUse` | refus motivé (pas d'`ask` dans `PreToolUse`) |
 //! | Cursor | `preToolUse`, `beforeShellExecution`, `beforeMCPExecution`, `beforeReadFile`, `postToolUse`, `afterShellExecution`, `afterFileEdit` | refus motivé (`ask` n'est pas appliqué partout) |
+//! | OpenCode | `tool.execute.before` / `.after` (greffon `integrations/opencode/aplomb-plugin.ts`), ramenés au format Claude Code par le greffon lui-même | refus motivé (greffon non interactif ; pas de confirmation fiable hors TUI) |
 //!
 //! Règle commune : Aplomb ne fait que durcir. Quand l'agent ne sait pas demander une
 //! confirmation fiable, une revue devient un refus qui dit pourquoi.
@@ -18,9 +19,10 @@ pub enum AgentHook {
     ClaudeCode,
     Codex,
     Cursor,
+    OpenCode,
 }
 
-pub const AGENTS: &[&str] = &["claude-code", "codex", "cursor"];
+pub const AGENTS: &[&str] = &["claude-code", "codex", "cursor", "opencode"];
 
 impl AgentHook {
     pub fn depuis(nom: &str) -> Result<Self, String> {
@@ -28,6 +30,7 @@ impl AgentHook {
             "claude-code" => Ok(Self::ClaudeCode),
             "codex" => Ok(Self::Codex),
             "cursor" => Ok(Self::Cursor),
+            "opencode" => Ok(Self::OpenCode),
             _ => Err(format!("agent « {nom} » inconnu : {}", AGENTS.join(", "))),
         }
     }
@@ -37,6 +40,7 @@ impl AgentHook {
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
             Self::Cursor => "cursor",
+            Self::OpenCode => "opencode",
         }
     }
 
@@ -46,6 +50,7 @@ impl AgentHook {
             Self::ClaudeCode => "hook-claude-code",
             Self::Codex => "hook-codex",
             Self::Cursor => "hook-cursor",
+            Self::OpenCode => "hook-opencode",
         }
     }
 }
@@ -108,7 +113,9 @@ fn texte_entree(e: &Value) -> String {
 /// événement à ignorer.
 pub fn normaliser(agent: AgentHook, evt: &Value) -> Result<Vec<Appel>, String> {
     match agent {
-        AgentHook::ClaudeCode | AgentHook::Codex => {
+        // Le greffon OpenCode normalise déjà ses propres noms d'outil (bash/edit/write/read…)
+        // vers ceux de Claude Code avant d'appeler aplomb hook : aucune traduction de plus ici.
+        AgentHook::ClaudeCode | AgentHook::Codex | AgentHook::OpenCode => {
             let evenement = texte(evt, "hook_event_name");
             let phase = match evenement.as_str() {
                 "PostToolUse" => "apres",
@@ -202,13 +209,13 @@ pub fn normaliser(agent: AgentHook, evt: &Value) -> Result<Vec<Appel>, String> {
 pub fn sortie(agent: AgentHook, evenement: &str, r: Reponse, motif: &str) -> Option<Value> {
     let motif = format!("Aplomb : {motif}");
     match agent {
-        AgentHook::ClaudeCode | AgentHook::Codex => {
+        AgentHook::ClaudeCode | AgentHook::Codex | AgentHook::OpenCode => {
             let decision = match (agent, r) {
                 (_, Reponse::Rien) => return Some(json!({})),
                 (AgentHook::ClaudeCode, Reponse::Demander) => "ask",
                 _ => "deny",
             };
-            let motif = if r == Reponse::Demander && agent == AgentHook::Codex { format!("{motif} (revue humaine requise : relancer après accord)") } else { motif };
+            let motif = if r == Reponse::Demander && agent != AgentHook::ClaudeCode { format!("{motif} (revue humaine requise : relancer après accord)") } else { motif };
             Some(json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": motif}}))
         }
         AgentHook::Cursor => {
@@ -259,6 +266,17 @@ mod tests {
         let a = normaliser(AgentHook::Codex, &e).unwrap();
         assert_eq!(a.iter().map(|x| x.entree["file_path"].as_str().unwrap()).collect::<Vec<_>>(), ["src/a.rs", "b.txt"]);
         assert_eq!(normaliser(AgentHook::Codex, &json!({"hook_event_name": "SessionStart"})).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn opencode_comme_claude_code_une_fois_normalise() {
+        // Le greffon TS livre déjà des noms d'outil et un tool_input à la Claude Code.
+        let e = json!({"hook_event_name": "PreToolUse", "session_id": "s", "cwd": "/d", "tool_name": "Bash", "tool_input": {"command": "nmap -p80 172.30.0.10"}, "tool_use_id": "c1"});
+        let a = &normaliser(AgentHook::OpenCode, &e).unwrap()[0];
+        assert_eq!((a.outil.as_str(), a.entree["command"].as_str()), ("Bash", Some("nmap -p80 172.30.0.10")));
+        let s = sortie(AgentHook::OpenCode, "PreToolUse", Reponse::Demander, "hors fiche").unwrap();
+        assert!(s["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("revue humaine requise"));
+        assert_eq!(s["hookSpecificOutput"]["permissionDecision"], "deny");
     }
 
     #[test]
