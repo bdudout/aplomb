@@ -297,6 +297,13 @@ revue.
   relevées le 23/12/2026 : vérifiez-les, elles changent et dépendent de la région et du
   type d'abonnement.
 
+## Ce qui est prouvé
+
+Une règle, et une seule : **un avis de moniteur ou un gel peut durcir un verdict, jamais
+l'assouplir**. Elle est prouvée en AnTT (l'assistant de preuve de Rattle) sur un modèle du
+code, relié au code Rust par des tests. Aplomb dans son ensemble n'est pas prouvé :
+[détails et limites](preuves/README.md).
+
 ## Les modules
 
 | Module | Rôle | État |

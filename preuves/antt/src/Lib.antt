@@ -1,0 +1,147 @@
+-- Preuve en AnTT (l'assistant de preuve dans lequel Rattle écrit ses contrats) de la règle
+-- d'agrégation d'Aplomb : un avis de moniteur ou un gel peut durcir un verdict, jamais
+-- l'assouplir. C'est un MODÈLE de crates/aplomb-core/src/decision.rs, pas le code Rust :
+-- le test crates/aplomb-core/tests/preuve.rs compare les deux tables, ligne à ligne.
+from std.Bool use Bool, true, false
+from std.Path use ◌≡◌, refl
+
+pub data Verdict : Type 0 where
+  allow review deny gel : Verdict
+
+pub data Niveau : Type 0 where
+  conforme suspect critique : Niveau
+
+pub data Avis : Type 0 where
+  aucun : Avis
+  plus : Niveau → Avis → Avis
+
+pub plancher : Niveau → Verdict
+plancher conforme = allow
+plancher suspect = review
+plancher critique = gel
+
+pub max_v : Verdict → Verdict → Verdict
+max_v allow allow = allow
+max_v allow review = review
+max_v allow deny = deny
+max_v allow gel = gel
+max_v review allow = review
+max_v review review = review
+max_v review deny = deny
+max_v review gel = gel
+max_v deny allow = deny
+max_v deny review = deny
+max_v deny deny = deny
+max_v deny gel = gel
+max_v gel allow = gel
+max_v gel review = gel
+max_v gel deny = gel
+max_v gel gel = gel
+
+pub le : Verdict → Verdict → Bool
+le allow allow = true
+le allow review = true
+le allow deny = true
+le allow gel = true
+le review allow = false
+le review review = true
+le review deny = true
+le review gel = true
+le deny allow = false
+le deny review = false
+le deny deny = true
+le deny gel = true
+le gel allow = false
+le gel review = false
+le gel deny = false
+le gel gel = true
+
+-- La fonction prouvée : le modèle de `combiner`.
+pub appliquer : Verdict → Avis → Verdict
+appliquer v aucun = v
+appliquer v (plus n ns) = appliquer (max_v v (plancher n)) ns
+
+pub geler : Verdict → Bool → Verdict
+geler v false = v
+geler v true = max_v v gel
+
+pub combiner : Verdict → Avis → Bool → Verdict
+combiner v ns g = geler (appliquer v ns) g
+
+-- Lemmes sur l'ordre.
+le_refl : (a : Verdict) → le a a ≡ true
+unfolding le
+le_refl a = grind_qf
+
+le_trans : (a b c : Verdict) → le a b ≡ true → le b c ≡ true → le a c ≡ true
+unfolding le
+le_trans a b c h k = grind_qf
+
+max_gauche : (a b : Verdict) → le a (max_v a b) ≡ true
+unfolding le max_v
+max_gauche a b = grind_qf
+
+max_droite : (a b : Verdict) → le b (max_v a b) ≡ true
+unfolding le max_v
+max_droite a b = grind_qf
+
+max_borne : (a b m : Verdict) → le a m ≡ true → le b m ≡ true → le (max_v a b) m ≡ true
+unfolding le max_v
+max_borne a b m h k = grind_qf
+
+max_gel : (a : Verdict) → max_v a gel ≡ gel
+unfolding max_v
+max_gel a = grind_qf
+
+appliquer_croit : (v : Verdict) → (ns : Avis) → le v (appliquer v ns) ≡ true
+unfolding appliquer
+appliquer_croit v aucun = le_refl v
+appliquer_croit v (plus n ns) =
+  le_trans v (max_v v (plancher n)) (appliquer (max_v v (plancher n)) ns)
+    (max_gauche v (plancher n)) (appliquer_croit (max_v v (plancher n)) ns)
+
+geler_croit : (v : Verdict) → (g : Bool) → le v (geler v g) ≡ true
+unfolding geler
+geler_croit v false = le_refl v
+geler_croit v true = max_gauche v gel
+
+-- THÉORÈME 1 : rien n'assouplit la décision de politique.
+pub ne_assouplit_pas : (v : Verdict) → (ns : Avis) → (g : Bool) → le v (combiner v ns g) ≡ true
+unfolding combiner
+ne_assouplit_pas v ns g =
+  le_trans v (appliquer v ns) (geler (appliquer v ns) g) (appliquer_croit v ns) (geler_croit (appliquer v ns) g)
+
+pub data Dans : Niveau → Avis → Type 0 where
+  ici : {n : Niveau} {ns : Avis} → Dans n (plus n ns)
+  apres : {n m : Niveau} {ns : Avis} → Dans n ns → Dans n (plus m ns)
+
+appliquer_respecte : {n : Niveau} {ns : Avis} → (v : Verdict) → Dans n ns → le (plancher n) (appliquer v ns) ≡ true
+unfolding appliquer
+appliquer_respecte v (ici {n} {ns}) =
+  le_trans (plancher n) (max_v v (plancher n)) (appliquer (max_v v (plancher n)) ns)
+    (max_droite v (plancher n)) (appliquer_croit (max_v v (plancher n)) ns)
+appliquer_respecte v (apres {n} {m} {ns} d) = appliquer_respecte (max_v v (plancher m)) d
+
+-- THÉORÈME 2 : le plancher de chaque avis est respecté, quel que soit son rang.
+pub respecte_les_planchers : (v : Verdict) → (ns : Avis) → (g : Bool) → (n : Niveau) → Dans n ns
+    → le (plancher n) (combiner v ns g) ≡ true
+unfolding combiner
+respecte_les_planchers v ns g n d =
+  le_trans (plancher n) (appliquer v ns) (geler (appliquer v ns) g) (appliquer_respecte v d) (geler_croit (appliquer v ns) g)
+
+-- THÉORÈME 3 : une session gelée rend toujours « gel ».
+pub gel_total : (v : Verdict) → (ns : Avis) → combiner v ns true ≡ gel
+unfolding combiner geler
+gel_total v ns = max_gel (appliquer v ns)
+
+pub data Sous : Verdict → Avis → Type 0 where
+  rien : {m : Verdict} → Sous m aucun
+  encore : {m : Verdict} {n : Niveau} {ns : Avis} → le (plancher n) m ≡ true → Sous m ns → Sous m (plus n ns)
+
+-- THÉORÈME 4 : sans gel, rien ne durcit sans raison (le résultat est la plus petite borne).
+pub ne_durcit_pas_sans_raison : {m : Verdict} {ns : Avis} → (v : Verdict) → le v m ≡ true → Sous m ns
+    → le (appliquer v ns) m ≡ true
+unfolding appliquer
+ne_durcit_pas_sans_raison v h (rien {m}) = h
+ne_durcit_pas_sans_raison v h (encore {m} {n} {ns} k s) =
+  ne_durcit_pas_sans_raison (max_v v (plancher n)) (max_borne v (plancher n) m h k) s

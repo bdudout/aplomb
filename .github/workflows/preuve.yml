@@ -1,0 +1,16 @@
+name: preuve
+on:
+  pull_request:
+    paths: ["preuves/**", "crates/aplomb-core/src/decision.rs", ".github/workflows/preuve.yml"]
+  push:
+    branches: [main]
+    paths: ["preuves/**", "crates/aplomb-core/src/decision.rs", ".github/workflows/preuve.yml"]
+permissions:
+  contents: read
+jobs:
+  antt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: preuves/verifier.sh
