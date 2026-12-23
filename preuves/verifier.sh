@@ -21,6 +21,17 @@ MUT="$ICI/.rattle/mutation"
 trap 'rm -rf "$ANTT_CACHE_DIR" "$MUT"' EXIT
 cd "$ICI/antt"
 "$ANTT" check src
+# Second noyau (celui qu'Anthropic a prouvé, Linux seulement) : il relit les termes écrits par
+# le premier. Il lui faut un cache neuf rempli par une vérification du projet entier.
+if [ "$(uname -s)" = Linux ]; then
+  complet="$(mktemp -d)"
+  ANTT_CACHE_DIR="$complet" "$ANTT" check . > /dev/null
+  for t in ne_assouplit_pas respecte_les_planchers gel_total ne_durcit_pas_sans_raison; do
+    "$SRC/antt/target/release/antt-core" --allow-native-ext nat --show "aplomb.$t" "$complet" > "$complet.txt" || { cat "$complet.txt"; exit 1; }
+    echo "second noyau : $t"
+  done
+  rm -rf "$complet" "$complet.txt"
+fi
 # Une preuve qui accepte tout ne prouve rien : une règle fausse doit être refusée.
 mkdir -p "$MUT/antt"
 cp -R src "$MUT/antt/"
@@ -32,10 +43,3 @@ if (cd "$MUT/antt" && "$ANTT" check src > sortie.txt 2>&1); then
 fi
 grep -q "max_droite" "$MUT/antt/sortie.txt" || { cat "$MUT/antt/sortie.txt"; exit 1; }
 echo "règle fausse refusée"
-# Second noyau (lent, vérifié à part par Anthropic) : il relit les termes écrits par le premier.
-if [ "$(uname -s)" = Linux ]; then
-  for t in ne_assouplit_pas respecte_les_planchers gel_total ne_durcit_pas_sans_raison; do
-    "$SRC/antt/target/release/antt-core" --allow-native-ext nat --show "aplomb.$t" "$ANTT_CACHE_DIR" > /dev/null
-    echo "second noyau : $t"
-  done
-fi
