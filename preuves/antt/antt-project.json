@@ -1,0 +1,1 @@
+{"name": "aplomb", "mounts": {"std": "../.rattle/antt/lib"}, "native-extensions": ["nat"]}
