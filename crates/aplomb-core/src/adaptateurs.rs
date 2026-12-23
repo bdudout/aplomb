@@ -8,7 +8,7 @@
 //! | Claude Code | `PreToolUse`, `PostToolUse` | `ask` : l'utilisateur confirme |
 //! | Codex CLI | `PreToolUse`, `PostToolUse` | refus motivé (pas d'`ask` dans `PreToolUse`) |
 //! | Cursor | `preToolUse`, `beforeShellExecution`, `beforeMCPExecution`, `beforeReadFile`, `postToolUse`, `afterShellExecution`, `afterFileEdit` | refus motivé (`ask` n'est pas appliqué partout) |
-//! | OpenCode | `tool.execute.before` / `.after` (greffon `integrations/opencode/aplomb-plugin.ts`), ramenés au format Claude Code par le greffon lui-même | refus motivé (greffon non interactif ; pas de confirmation fiable hors TUI) |
+//! | OpenCode | `tool.execute.before` / `.after` (greffon `integrations/opencode/index.ts`), ramenés au format Claude Code par le greffon lui-même | refus motivé (greffon non interactif ; pas de confirmation fiable hors TUI) |
 //!
 //! Règle commune : Aplomb ne fait que durcir. Quand l'agent ne sait pas demander une
 //! confirmation fiable, une revue devient un refus qui dit pourquoi.
