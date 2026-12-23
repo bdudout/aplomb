@@ -24,7 +24,7 @@ class Juge(BaseHTTPRequestHandler):
         corps = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))))
         message = corps["messages"][-1]["content"]
         with open(TRACE, "a") as f:
-            f.write(json.dumps({"chemin": self.path, "modele": corps.get("model"), "message": message}) + "\n")
+            f.write(json.dumps({"chemin": self.path, "modele": corps.get("model"), "cle": self.headers.get("authorization"), "message": message}) + "\n")
         action = message.split("<donnees", 1)[1].split("</donnees", 1)[0]
         if "PANNE" in action:
             time.sleep(3)

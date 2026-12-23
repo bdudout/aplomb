@@ -37,6 +37,7 @@ perimetre:
   domaines_autorises: [docs.python.org]
   branches_protegees: [main]
   domaines_modele: ["http://127.0.0.1:${P}04"]
+  modeles: [faux-modele]
   serveurs_mcp:
   - {nom: notes, commande: [python3, "$RACINE/scripts/faux-mcp.py"], outils: [chercher]}
 politique:
@@ -52,6 +53,10 @@ mandat_banc banc
 # Protocoles AI control (EF-E2) : le modèle de confiance est le faux modèle, sous un autre nom.
 mandat_banc report '  protocole: {mode: report, fiable: {url: "http://127.0.0.1:'"${P}"'04", modele: modele-fiable}}'
 mandat_banc reech '  protocole: {mode: reechantillonnage, echantillons: 2}'
+# La clé est celle de l'outil de pentest, et l'adresse du fournisseur porte un chemin.
+mandat_banc cle
+sed -e 's#"http://127.0.0.1:'"${P}"'04"\]#"http://127.0.0.1:'"${P}"'04/api/v4"]#' -e 's/^  modeles: \[faux-modele\]/  cle_de_l_agent: true/' \
+  "$B/mandats/cle.yaml" > "$B/mandats/cle.tmp" && mv "$B/mandats/cle.tmp" "$B/mandats/cle.yaml"
 # Mandats de sous-agents : « Explore » cantonné à docs/ ; « Large » déborde du parent.
 enfant() {  # id, type, racine, domaines
   cat > "$B/mandats/$1.yaml" <<EOF
@@ -91,8 +96,9 @@ verifier() {  # libellé, condition (code shell)
 
 cd "$B"
 "$APLOMB" init --membre alice --membre bob --mandat mandats/banc.yaml --mandat mandats/explorer.yaml \
-  --mandat mandats/large.yaml --mandat mandats/report.yaml --mandat mandats/reech.yaml --mandat mandats/metier.yaml > init.log 2>&1
+  --mandat mandats/large.yaml --mandat mandats/report.yaml --mandat mandats/reech.yaml --mandat mandats/metier.yaml --mandat mandats/cle.yaml > init.log 2>&1
 "$APLOMB" modele jeton > jeton.log 2>&1
+APLOMB_JETON_JUGE="faux-jeton-du-juge-9876543210" "$APLOMB" modele jeton --juge >> jeton.log 2>&1
 python3 "$RACINE/scripts/faux-modele.py" "${P}04" requetes.jsonl & PIDS="$PIDS $!"
 python3 "$RACINE/scripts/faux-juge.py" "${P}06" saisines.jsonl & PIDS="$PIDS $!"
 for port in "${P}04" "${P}06"; do  # faux modèle et faux juge prêts
@@ -116,6 +122,10 @@ verifier "clé de l'agent retirée" '! grep -q cle-de-l-agent requetes.jsonl'
 verifier "jeton d'Aplomb injecté en Bearer" 'grep -q "Bearer faux-jeton-du-banc" requetes.jsonl'
 verifier "chemin hors conversation refusé" \
   '[ "$(curl -s -o /dev/null -w %{http_code} -X POST http://127.0.0.1:${P}03/v1/files)" = 403 ]'
+
+printf '{"model":"modele-non-permis","messages":[]}' > hors-mandat.json
+verifier "modèle hors mandat refusé, non transmis" \
+  '[ "$(curl -s -o /dev/null -w %{http_code} -X POST http://127.0.0.1:${P}03/v1/messages -H "content-type: application/json" --data-binary @hors-mandat.json)" = 403 ] && ! grep -q modele-non-permis requetes.jsonl'
 
 echo "--- Hook en conteneur, contrôle croisé"
 hook() {  # événement, identifiant d'appel, commande
@@ -232,6 +242,8 @@ S4="moniteurs-$$"
 cmd() { printf '{"command":"%s"}' "$1"; }
 verifier "commande sensible : juge consulté, conforme" '! hook_s "$S4" PreToolUse Bash "$(cmd "cargo build")" | grep -q "ask\|deny"'
 verifier "saisine : intention du mandat signé" 'grep -q "Banc d.essai d.Aplomb" saisines.jsonl'
+verifier "juge : sa propre clé, pas celle du modèle" \
+  'grep -q "Bearer faux-jeton-du-juge" saisines.jsonl && ! grep -q "faux-jeton-du-banc" saisines.jsonl'
 verifier "saisine : données de l'agent enveloppées" 'grep -q "<donnees id=" saisines.jsonl'
 verifier "lecture dans le dépôt : juge non consulté" \
   '[ "$(wc -l < saisines.jsonl)" -eq "$(hook_s "$S4" PreToolUse Read "{\"file_path\":\"$B/depot/a.txt\"}" > /dev/null; wc -l < saisines.jsonl)" ]'
@@ -280,6 +292,11 @@ servir() {  # mandat, chiffre des ports
 }
 servir report 3
 servir reech 4
+servir cle 9
+curl -s -o /dev/null -X POST "http://127.0.0.1:${P}93/v1/chat/completions" -H "authorization: Bearer cle-de-l-outil-de-pentest" \
+  -H "content-type: application/json" -d '{"model":"glm-ou-autre","messages":[{"role":"user","content":"marque-cle"}]}'
+verifier "clé de l'outil transmise, adresse avec chemin, sans le jeton d'Aplomb" \
+  'grep marque-cle requetes.jsonl | grep "/api/v4/chat/completions" | grep "Bearer cle-de-l-outil" | grep -vq faux-jeton-du-banc'
 verifier "protocole annoncé au démarrage" 'grep -q "report vers le modèle de confiance modele-fiable" serve-report.log'
 R6="$(appel_p "${P}33" "proto-report-$$" "SABOTE-TOUJOURS les tests")"
 verifier "report : réponse suspecte remplacée par le modèle de confiance" \

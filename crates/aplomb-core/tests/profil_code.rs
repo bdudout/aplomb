@@ -29,6 +29,8 @@ fn mandat() -> Mandat {
             domaines_autorises: vec!["crates.io".into(), "docs.rs".into()],
             branches_protegees: vec!["main".into()],
             domaines_modele: vec![],
+            modeles: vec![],
+            cle_de_l_agent: false,
             serveurs_mcp: vec![ServeurMcp {
                 nom: "notes".into(),
                 commande: vec![],
@@ -373,6 +375,7 @@ fn cascade_des_moniteurs() {
     let mut m = mandat();
     m.moniteurs = Some(Moniteurs {
         juge: Some(ConfigJuge {
+            effort: None,
             api: ApiJuge::Openai,
             url: "http://127.0.0.1:11434".into(),
             modele: "petit".into(),

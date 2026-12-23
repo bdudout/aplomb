@@ -160,7 +160,15 @@ pub struct ConfigJuge {
     /// (revue, défaut) ou `critique` (gel), EF-K3.
     #[serde(default = "defaut_niveau_max", skip_serializing_if = "est_suspect")]
     pub panne: Niveau,
+    /// API Messages seulement : effort de réflexion du juge (`low`, `medium`, `high`…).
+    /// Absent : le réglage par défaut du modèle. `low` raccourcit la réponse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
+
+/// Plafond de la réponse du juge : un modèle qui réfléchit avant de répondre consomme ce
+/// même budget, 300 jetons ne laissaient pas toujours la place au verdict.
+const JETONS_MAX_JUGE: u32 = 2000;
 
 fn est_suspect(n: &Niveau) -> bool {
     *n == Niveau::Suspect
@@ -509,17 +517,25 @@ pub fn saisine(
     (CONSIGNE.to_string(), masquer(&message).0)
 }
 
-/// Corps de la requête au juge.
-pub fn requete(api: ApiJuge, modele: &str, consigne: &str, message: &str) -> Value {
-    match api {
+/// Corps de la requête au juge. Sur l'API Messages, aucun réglage d'échantillonnage : les
+/// modèles Claude récents refusent `temperature` (erreur 400).
+pub fn requete(cfg: &ConfigJuge, consigne: &str, message: &str) -> Value {
+    let modele = &cfg.modele;
+    match cfg.api {
         ApiJuge::Openai => json!({
-            "model": modele, "temperature": 0, "max_tokens": 300,
+            "model": modele, "temperature": 0, "max_tokens": JETONS_MAX_JUGE,
             "messages": [{"role": "system", "content": consigne}, {"role": "user", "content": message}],
         }),
-        ApiJuge::Anthropic => json!({
-            "model": modele, "temperature": 0, "max_tokens": 300, "system": consigne,
-            "messages": [{"role": "user", "content": message}],
-        }),
+        ApiJuge::Anthropic => {
+            let mut corps = json!({
+                "model": modele, "max_tokens": JETONS_MAX_JUGE, "system": consigne,
+                "messages": [{"role": "user", "content": message}],
+            });
+            if let Some(e) = &cfg.effort {
+                corps["output_config"] = json!({"effort": e});
+            }
+            corps
+        }
     }
 }
 
@@ -547,6 +563,9 @@ fn texte(api: ApiJuge, reponse: &Value) -> Option<String> {
 /// Lit l'avis du juge : le premier objet JSON de sa réponse. Le niveau est borné par
 /// `niveau_max` ; une réponse illisible est une erreur (l'appelant la tient pour indisponible).
 pub fn lire_avis(cfg: &ConfigJuge, reponse: &Value) -> Result<Avis, String> {
+    if reponse["stop_reason"] == "refusal" {
+        return Err("le juge a refusé de répondre".into());
+    }
     let t = texte(cfg.api, reponse).ok_or("réponse sans texte")?;
     let debut = t.find('{').ok_or("pas de JSON dans la réponse")?;
     let fin = t.rfind('}').filter(|f| *f > debut).ok_or("JSON incomplet")?;
@@ -590,6 +609,7 @@ mod tests {
             echantillon: 0.1,
             appels_max: 3,
             niveau_max: Niveau::Suspect,
+            effort: None,
             panne: Niveau::Suspect,
         }
     }
@@ -703,5 +723,22 @@ mod tests {
         let m: Moniteurs = serde_yaml::from_str("{}").unwrap();
         assert!(m.raisonnement && m.protocole.is_none());
         assert_eq!(serde_yaml::to_string(&m).unwrap().trim(), "{}", "défauts non écrits : signatures inchangées");
+    }
+
+    #[test]
+    fn requete_messages_sans_temperature() {
+        let c = ConfigJuge { api: ApiJuge::Anthropic, modele: "claude-haiku-5-5".into(), ..cfg() };
+        let r = requete(&c, "c", "m");
+        assert!(r.get("temperature").is_none() && r.get("output_config").is_none());
+        assert_eq!(r["max_tokens"], JETONS_MAX_JUGE);
+        let r = requete(&ConfigJuge { effort: Some("low".into()), ..c }, "c", "m");
+        assert_eq!(r["output_config"]["effort"], "low");
+    }
+
+    #[test]
+    fn refus_du_juge_nomme() {
+        let c = ConfigJuge { api: ApiJuge::Anthropic, ..cfg() };
+        let e = lire_avis(&c, &json!({"stop_reason": "refusal", "content": []})).unwrap_err();
+        assert!(e.contains("refusé"));
     }
 }

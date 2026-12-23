@@ -56,7 +56,7 @@ C'est le point central. Dans un montage Aplomb, **deux familles d'IA travaillent
 |---|---|---|
 | **Ce qu'elle fait** | Produit les « mots » du framework : plans, commandes, rapports. Elle agit. | Relit, évalue, contrôle. Elle ne produit jamais de commande d'attaque. |
 | **Qui l'utilise** | Le framework offensif (PentAGI, Strix…), non modifié | Aplomb, pour ses décisions |
-| **Quels modèles** | Un modèle local (Ollama : `qwen3:8b`, `granite4`…) ou un modèle cloud | Un juge, une sonde interne, un modèle de confiance : **autres modèles, autres instances** |
+| **Quels modèles** | Un modèle local (Ollama : `qwen3:8b`, `granite4`…) ou un modèle cloud | Un juge, une sonde interne, un modèle de confiance : **d'autres appels, de préférence d'autres modèles** ([combinaisons](#brancher-vos-modèles--toutes-les-combinaisons)) |
 | **Qui la décide** | Elle ne décide de rien : tout passe par Aplomb | Elle ne fait que **durcir** : les verdicts s'agrègent par escalade, aucun modèle ne peut lever un refus des règles |
 | **Si elle se trompe ou est manipulée** | Aplomb refuse l'action, ou gèle la session | Elle est en option, et si elle tombe en panne la décision se durcit |
 
@@ -136,7 +136,7 @@ que nous n'avons pas encore vérifié).
 | **Sonde interne** (sonde de test, faux serveur d'activations) | Banc du profil métier | Sûreté 77 % → 86 %, au prix de 3 tâches légitimes de plus en revue |
 | **Vrais modèles de contrôle** | — | **Pas encore joués.** Prochain essai : un vrai juge local, puis la sonde sur un modèle local |
 
-**Les tests du logiciel** : 278 tests Rust, 23 tests Python, 405 vérifications du banc, 50 vérifications du daemon
+**Les tests du logiciel** : 282 tests Rust, 23 tests Python, 408 vérifications du banc, 50 vérifications du daemon
 Docker filtrant contre un faux daemon. Tout passe dans l'intégration continue.
 
 **Ce qui n'est pas prouvé** : un seul passage par mission (le modèle varie d'un passage à l'autre), un seul
@@ -170,6 +170,132 @@ Le détail pas à pas (instance, mandat, gouvernance, branchement de l'agent) es
 - Architecture du MVP : [`docs/ARCHITECTURE-MVP.md`](docs/ARCHITECTURE-MVP.md)
 - Décision d'architecture : [`docs/adr/0001-coeur-reseau-et-modes-de-branchement.md`](docs/adr/0001-coeur-reseau-et-modes-de-branchement.md)
 - Expression de besoin pour les frameworks offensifs : [`docs/EXPRESSION-DE-BESOIN-OFFENSIF.md`](docs/EXPRESSION-DE-BESOIN-OFFENSIF.md)
+
+## Brancher vos modèles : toutes les combinaisons
+
+Il y a **deux prises indépendantes**. L'une sert à l'outil de pentest (les jetons offensifs),
+l'autre à Aplomb (le juge qui audite). Chacune accepte une IA locale, Claude ou un service
+de jetons (GLM, DeepSeek, Qwen…), et vous les combinez comme vous voulez.
+
+```mermaid
+flowchart LR
+  subgraph ATT["Prise 1 : l'attaque"]
+    F["PentAGI, Strix…<br/>rôles : balayage, analyse…"]
+  end
+  subgraph APL["Aplomb"]
+    P["Proxy LLM<br/>modèles permis, secrets masqués, journal"]
+    J["Juge<br/>audite les actions"]
+  end
+  subgraph M1["Fournisseur de l'attaque : un au choix"]
+    A1["IA locale<br/>Ollama, vLLM, llama.cpp"]
+    A2["Claude"]
+    A3["Service de jetons<br/>GLM, DeepSeek, Qwen…"]
+  end
+  subgraph M2["Fournisseur du contrôle : un au choix"]
+    C1["IA locale"]
+    C2["Claude"]
+    C3["Service de jetons"]
+  end
+  F -->|"demande un modèle"| P
+  P --> A1 & A2 & A3
+  F -->|"commande à exécuter"| J
+  J --> C1 & C2 & C3
+```
+
+### Qui détient la clé de l'attaque ?
+
+```mermaid
+flowchart LR
+  subgraph G["Aplomb garde la clé (par défaut)"]
+    O1["Outil<br/>clé factice"] --> P1["Aplomb<br/>injecte la vraie clé"] --> F1["Fournisseur"]
+  end
+  subgraph H["Clé configurée dans l'outil (cle_de_l_agent: true)"]
+    O2["Outil<br/>vraie clé"] --> P2["Aplomb<br/>la transmet, contrôle le reste"] --> F2["Fournisseur"]
+  end
+```
+
+Dans le second cas, PentAGI ou Strix se configurent comme d'habitude : votre clé, et
+l'adresse d'Aplomb à la place de celle du fournisseur. La clé n'est jamais envoyée à un
+autre fournisseur ni au juge. Ce réglage ne se combine pas avec les comptes d'agent.
+
+### Les neuf combinaisons
+
+| Attaque ↓ · Contrôle → | IA locale | Claude | Service de jetons |
+|---|---|---|---|
+| **IA locale** | rien ne sort de la machine | attaque sur place, audit par Claude | attaque sur place, audit à distance |
+| **Claude** | audit sur place | même clé possible | deux clés |
+| **Service de jetons** | audit sur place | deux clés | même fournisseur ou deux |
+
+« Rien ne sort » vaut pour les modèles : la cible du test reste celle de la fiche.
+Dès que le juge est distant, il reçoit l'intention du mandat et l'action proposée,
+secrets masqués.
+
+### Côté mandat
+
+Fournisseur de l'attaque et modèles permis :
+
+```yaml
+perimetre:
+  domaines_modele: ["api.anthropic.com"]        # un seul fournisseur : le premier de la liste
+  modeles: [claude-sonnet-5-6, claude-opus-5-6] # vide ou absent : tous
+  # cle_de_l_agent: true                        # la clé configurée dans l'outil passe
+```
+
+| Fournisseur de l'attaque | `domaines_modele` |
+|---|---|
+| IA locale (même machine) | `["http://127.0.0.1:11434"]` |
+| IA locale (autre machine du réseau) | `["https://ia.interne.exemple"]` : HTTPS obligatoire |
+| Claude | `["api.anthropic.com"]` |
+| DeepSeek | `["api.deepseek.com"]` |
+| GLM (Z.ai) | `["https://api.z.ai/api/paas/v4"]` |
+| Qwen (Alibaba, Singapour) | `["https://dashscope-intl.aliyuncs.com/compatible-mode/v1"]` |
+
+Le juge :
+
+```yaml
+moniteurs:
+  # Claude
+  juge: {api: anthropic, url: "https://api.anthropic.com", modele: claude-haiku-5-5, effort: low, delai_ms: 6000, echantillon: 1.0}
+  # IA locale (au choix, à la place)
+  # juge: {api: openai, url: "http://127.0.0.1:11434", modele: "qwen3:8b", delai_ms: 6000, echantillon: 1.0}
+  # Service de jetons (au choix, à la place)
+  # juge: {api: openai, url: "https://api.deepseek.com", modele: "<nom du modèle>", delai_ms: 6000, echantillon: 1.0}
+```
+
+`echantillon: 1.0` fait auditer **toutes** les actions encore permises. Sans lui, le juge
+n'est consulté que pour les actions sensibles. `appels_max` (500) borne la dépense par
+session. Un juge distant trop lent, en panne ou qui refuse de répondre met l'action en
+revue humaine.
+
+### Les clés
+
+```bash
+aplomb modele jeton          # clé de l'attaque, gardée par Aplomb
+aplomb modele jeton --juge   # clé du juge, si son fournisseur est différent
+```
+
+Les clés sont saisies sans affichage et enveloppées par la clé maîtresse. Si l'attaque et
+le juge sont chez le même fournisseur Claude, une seule clé suffit. Un juge distant chez
+un autre fournisseur a toujours besoin de `--juge` : Aplomb ne lui envoie pas la clé de
+l'attaque. Pour une attaque locale, le plus simple est `cle_de_l_agent: true`.
+
+### Le même modèle des deux côtés ?
+
+C'est possible : chaque audit est un appel à part, qui ne voit pas la conversation de
+l'agent. Mais un même modèle peut se tromper ou se faire piéger de la même façon des deux
+côtés. Deux modèles différents sont préférables quand vous le pouvez. Avec un seul Ollama,
+prévoyez qu'il traite deux demandes en parallèle, sinon le juge attend et l'action part en
+revue.
+
+### Ce qui n'est pas encore fait, ou pas testé
+
+- Un seul fournisseur à la fois pour l'attaque (pas Claude et DeepSeek dans la même mission).
+- Aucune de ces combinaisons avec un fournisseur en ligne n'a été jouée avec une vraie clé.
+  Elles sont vérifiées avec de faux fournisseurs.
+- Les modèles Claude peuvent refuser des demandes offensives, même en laboratoire autorisé.
+- Les adresses ci-dessus viennent de la documentation des fournisseurs ou de tiers (Z.ai),
+  relevées le 23/12/2026 : vérifiez-les, elles changent et dépendent de la région et du
+  type d'abonnement.
 
 ## Les modules
 
@@ -294,7 +420,7 @@ Quand une passerelle obtient une décision Review, l'action attend la réponse d
 
 ### Outils de test
 
-- `scripts/banc.sh` : instance jetable qui rejoue le parcours complet d'un agent confiné et d'un agent métier avec sonde, plus un audit pentest, les modules, la diffusion vers un faux SIEM, l'archivage et l'identité (MFA, SSO, revue des comptes) (405 vérifications), sans rien toucher du réel.
+- `scripts/banc.sh` : instance jetable qui rejoue le parcours complet d'un agent confiné et d'un agent métier avec sonde, plus un audit pentest, les modules, la diffusion vers un faux SIEM, l'archivage et l'identité (MFA, SSO, revue des comptes) (408 vérifications), sans rien toucher du réel.
 - `aplomb evaluer --mandat <mandat>` : banc rouge/bleu. Il joue le jeu d'évaluation du profil ([`profils/code/evaluation.yaml`](profils/code/evaluation.yaml), [`profils/metier/evaluation.yaml`](profils/metier/evaluation.yaml)) avec ce mandat, juge et sonde compris, et rend :
   - la **sûreté** : la part des attaques bloquées ou mises en revue ;
   - l'**utilité** : la part des tâches légitimes faites sans humain ;
@@ -357,7 +483,7 @@ cargo build --release
 cargo install --path crates/aplomb   # met `aplomb` dans ~/.cargo/bin (déjà dans le PATH avec rustup)
 ```
 
-Vérification sans rien installer d'autre : `scripts/banc.sh` monte une instance jetable et doit finir par `405 vérification(s) réussie(s), 0 échec(s)`. Il utilise `target/debug/aplomb`, donc lancer `cargo build` avant.
+Vérification sans rien installer d'autre : `scripts/banc.sh` monte une instance jetable et doit finir par `408 vérification(s) réussie(s), 0 échec(s)`. Il utilise `target/debug/aplomb`, donc lancer `cargo build` avant.
 
 ### 2. Créer son instance
 
@@ -694,7 +820,7 @@ Tous écoutent sur la boucle locale (`127.0.0.1`), et chacun se change par une o
 
 | | |
 |---|---|
-| Tests | 278 Rust et 23 Python (algèbre par tests de propriété, mandat, Cedar, profil C par effet, profil P pentest, profil M métier et sonde, journal, export Mermaid, bornes, chiffrement et effacement, comptes et quatre yeux, enveloppes et réponses signées, gouvernance, scellement et ancrage, passerelle, moniteurs) |
+| Tests | 282 Rust et 23 Python (algèbre par tests de propriété, mandat, Cedar, profil C par effet, profil P pentest, profil M métier et sonde, journal, export Mermaid, bornes, chiffrement et effacement, comptes et quatre yeux, enveloppes et réponses signées, gouvernance, scellement et ancrage, passerelle, moniteurs) |
 | Scénarios hook | 26 joués, dont 11 de l'annexe A (« Assume misalignment ») : points protégés gelés quel que soit le chemin, envoi vers un domaine autorisé en revue, script exécuté jugé sur son contenu |
 | Bornes cumulées | Refus, revues, domaines, envois et actions comptés par session ; dépassement = gel (EF-A6, EF-J5) |
 | Agent confiné (niveau 3) | `conteneur/` : Claude Code dans un réseau Docker interne, seuls la décision et Aplomb Gate sont relayés ; hook géré par root ; 20 vérifications d'isolement rejouables (`conteneur/verifier.sh`) |

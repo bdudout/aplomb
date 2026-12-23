@@ -1854,7 +1854,8 @@ pub fn lancer(opts: Options) -> Result<(), String> {
     let maitre: aplomb_core::confidentiel::Cle = maitre;
     let signataire = cle_reponses(&opts.cle_reponses, &opts.confiance)?;
     let jeton = crate::cle_maitresse::jeton_modele()?;
-    let juge = superviseur.juge().cloned().map(|cfg| crate::juge::Juge::nouveau(cfg, jeton.clone()).map(Arc::new)).transpose()?;
+    let jeton_juge = crate::cle_maitresse::jeton_juge()?;
+    let juge = superviseur.juge().cloned().map(|cfg| crate::juge::Juge::nouveau(cfg, jeton.clone(), jeton_juge, superviseur.mandat.mandat.perimetre.domaines_modele.first()).map(Arc::new)).transpose()?;
     let dossier_mandat = opts.mandat.parent().unwrap_or(std::path::Path::new("."));
     let sonde = superviseur.sonde().cloned().map(|cfg| crate::sonde::Sonde::nouvelle(cfg, dossier_mandat, true).map(Arc::new)).transpose()?;
     superviseur.charger_filtres(dossier_mandat, true)?;
@@ -2001,6 +2002,11 @@ pub fn lancer(opts: Options) -> Result<(), String> {
         let l_mcp = tokio::net::TcpListener::bind(opts.ecoute_mcp).await.map_err(|e| e.to_string())?;
         let l_reporting = tokio::net::TcpListener::bind(opts.ecoute_reporting).await.map_err(|e| e.to_string())?;
         tokio::spawn(async move { axum::serve(l_reporting, api_reporting).await });
+        let (modeles, cle_de_l_agent) = {
+            let interne = etat_scellement.interne.lock().expect("verrou");
+            let p = &interne.superviseur.mandat.mandat.perimetre;
+            (p.modeles.clone(), p.cle_de_l_agent)
+        };
         let (agent, amont, racine, serveurs_mcp, moniteurs, profil) = {
             let m = &etat_scellement.interne.lock().expect("verrou").superviseur.mandat.mandat;
             (
@@ -2034,7 +2040,7 @@ pub fn lancer(opts: Options) -> Result<(), String> {
             (Some(a), None) => format!("{a} — aucun jeton : aplomb modele jeton"),
             (Some(a), Some(_)) => format!("{a}, jeton injecté par Aplomb"),
         };
-        let proxy = crate::modele::routeur(etat_scellement.clone(), crate::modele::Reglages { agent, amont, jeton, protocole: reglages_protocole });
+        let proxy = crate::modele::routeur(etat_scellement.clone(), crate::modele::Reglages { agent, amont, modeles, jeton, cle_de_l_agent, protocole: reglages_protocole });
         tokio::spawn(async move { axum::serve(l_llm, proxy).await });
         eprintln!("Aplomb — mandat {id}, cosigné par {}", signataires_mandat.join(" et "));
         eprintln!("  gouvernance        : {mode_gouvernance}");

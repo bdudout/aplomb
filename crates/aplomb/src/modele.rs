@@ -51,7 +51,11 @@ pub struct Reglages {
     pub agent: String,
     /// Amont, ex. `https://api.anthropic.com` ; `None` si le mandat ne déclare aucun modèle.
     pub amont: Option<String>,
+    /// Modèles permis à l'agent (mandat) ; vide : tous.
+    pub modeles: Vec<String>,
     pub jeton: Option<String>,
+    /// La clé envoyée par l'agent est transmise à l'amont (mandat).
+    pub cle_de_l_agent: bool,
     pub protocole: crate::protocole::Reglages,
 }
 
@@ -148,13 +152,20 @@ async fn relayer(State((etat, r)): State<Partage>, methode: Method, uri: Uri, en
         b["utilisateur"] = json!(imputation.utilisateur);
         b
     };
-    let (Some(amont), Some(jeton)) = (&r.amont, &r.jeton) else {
-        let motif = if r.amont.is_none() {
-            "aucun modèle dans le mandat (perimetre.domaines_modele)"
-        } else {
-            "aucun jeton du modèle : lancer aplomb modele jeton, puis redémarrer aplomb serve"
-        };
-        return refus(StatusCode::SERVICE_UNAVAILABLE, motif);
+    let Some(amont) = &r.amont else {
+        return refus(StatusCode::SERVICE_UNAVAILABLE, "aucun modèle dans le mandat (perimetre.domaines_modele)");
+    };
+    // Clé vers l'amont du mandat, et vers le modèle de confiance (jamais celle de l'agent).
+    let (cle, cle_fiable) = match (r.cle_de_l_agent, &r.jeton) {
+        // Avec des comptes d'agent, la clé présentée est celle d'Aplomb : elle ne sort pas.
+        (true, _) if imputation.compte != "anonyme" => {
+            return refus(StatusCode::SERVICE_UNAVAILABLE, "perimetre.cle_de_l_agent est incompatible avec les comptes d'agent");
+        }
+        (true, _) => (Cle::Agent, Cle::Aucune),
+        (false, Some(j)) => (Cle::Aplomb(j), Cle::Aplomb(j)),
+        (false, None) => {
+            return refus(StatusCode::SERVICE_UNAVAILABLE, "aucun jeton du modèle : lancer aplomb modele jeton, puis redémarrer aplomb serve");
+        }
     };
     // Secrets masqués avant tout envoi ; la marque garde le JSON valide.
     let (corps, masques) = match std::str::from_utf8(&corps).map(aplomb_core::moniteurs::masquer) {
@@ -167,6 +178,11 @@ async fn relayer(State((etat, r)): State<Partage>, methode: Method, uri: Uri, en
         return refus(StatusCode::FORBIDDEN, &format!("{motif} : ses actions échapperaient à Aplomb ; déclarer l'outil côté agent (hook) ou passer par la passerelle MCP"));
     }
     let modele = requete_json.as_ref().and_then(|v| v.get("model").and_then(Value::as_str).map(String::from)).unwrap_or_default();
+    if !r.modeles.is_empty() && !r.modeles.iter().any(|m| *m == modele) {
+        let motif = format!("modèle « {} » absent du mandat (perimetre.modeles)", modele.chars().take(80).collect::<String>());
+        let _ = journaliser(base, json!({"refus": motif}));
+        return refus(StatusCode::FORBIDDEN, &motif);
+    }
     // Prompt de l'utilisateur, secrets déjà masqués ; seuls les appels de conversation comptent.
     let prompt = requete_json.as_ref().filter(|_| aplomb_core::modele::conversation(chemin)).and_then(prompt);
     // Journalisé avant tout envoi : sans journal, rien ne part.
@@ -179,7 +195,7 @@ async fn relayer(State((etat, r)): State<Partage>, methode: Method, uri: Uri, en
     }
 
     let cible = uri.path_and_query().map_or(chemin, |p| p.as_str()).to_string();
-    let reponse = match envoyer(amont, &cible, &methode, &entrants, jeton, corps.clone()).await {
+    let reponse = match envoyer(amont, &cible, &methode, &entrants, cle, corps.clone()).await {
         Ok(r) => r,
         Err(e) => {
             let _ = journaliser(base, json!({"erreur": "amont injoignable"}));
@@ -216,7 +232,7 @@ async fn relayer(State((etat, r)): State<Partage>, methode: Method, uri: Uri, en
                     let fiable = p.fiable.as_ref().zip(r.protocole.fiable.as_ref());
                     let corps_fiable = fiable.and_then(|(f, _)| crate::protocole::requete_fiable(&corps, &f.modele));
                     let reponse_fiable = match (fiable, corps_fiable) {
-                        (Some((_, hote)), Some(c)) => match envoyer(hote, &cible, &methode, &entrants, jeton, Bytes::from(c)).await {
+                        (Some((_, hote)), Some(c)) => match envoyer(hote, &cible, &methode, &entrants, cle_fiable, Bytes::from(c)).await {
                             Ok(rf) if rf.status().is_success() => lire(rf).await,
                             _ => None,
                         },
@@ -252,7 +268,7 @@ async fn relayer(State((etat, r)): State<Partage>, methode: Method, uri: Uri, en
                     let mut retenu = None;
                     for k in 1..=p.echantillons {
                         etat.noter_protocole(|s| s.reechantillonnages += 1);
-                        let Ok(rk) = envoyer(amont, &cible, &methode, &entrants, jeton, corps.clone()).await else { break };
+                        let Ok(rk) = envoyer(amont, &cible, &methode, &entrants, cle, corps.clone()).await else { break };
                         if !rk.status().is_success() {
                             break;
                         }
@@ -358,17 +374,30 @@ fn maintenant() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+/// Clé présentée à un amont.
+#[derive(Clone, Copy)]
+enum Cle<'a> {
+    Aplomb(&'a str),
+    Agent,
+    Aucune,
+}
+
 /// Envoie la requête de l'agent à un amont (modèle de l'agent, ou modèle de confiance).
 async fn envoyer(
     amont: &str,
     cible: &str,
     methode: &Method,
     entrants: &[(String, String)],
-    jeton: &str,
+    cle: Cle<'_>,
     corps: Bytes,
 ) -> Result<reqwest::Response, reqwest::Error> {
-    let mut requete = client().request(methode.clone(), format!("{amont}{cible}"));
-    let entetes = if aplomb_core::modele::openai(cible) { aplomb_core::modele::entetes_amont_openai(entrants, jeton) } else { entetes_amont(entrants, jeton) };
+    let mut requete = client().request(methode.clone(), aplomb_core::modele::url(amont, cible));
+    let entetes = match cle {
+        Cle::Aplomb(jeton) if aplomb_core::modele::openai(cible) => aplomb_core::modele::entetes_amont_openai(entrants, jeton),
+        Cle::Aplomb(jeton) => entetes_amont(entrants, jeton),
+        Cle::Agent => aplomb_core::modele::entetes_sans_jeton(entrants, true),
+        Cle::Aucune => aplomb_core::modele::entetes_sans_jeton(entrants, false),
+    };
     for (n, v) in entetes {
         requete = requete.header(n, v);
     }

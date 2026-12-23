@@ -36,23 +36,50 @@ const RETIRES: &[&str] = &[
 /// Indicateur de bêta exigé par l'API pour un jeton OAuth (`claude setup-token`).
 const BETA_OAUTH: &str = "oauth-2025-04-20";
 
-/// Amont du proxy depuis une entrée de `domaines_modele` : un domaine (`api.anthropic.com`,
-/// joint en HTTPS) ou une URL. HTTP en clair n'est permis que vers la machine elle-même
-/// (modèle local servi par Ollama, vLLM, llama.cpp ; banc d'essai).
+/// Amont depuis une entrée de `domaines_modele` (ou l'`url` d'un moniteur) : un domaine
+/// (`api.anthropic.com`, joint en HTTPS) ou une URL, avec au besoin un chemin de base
+/// (`https://fournisseur.example/api/v4`). HTTP en clair n'est permis que vers la machine
+/// elle-même (modèle local servi par Ollama, vLLM, llama.cpp ; banc d'essai).
 pub fn amont(entree: &str) -> Result<String, String> {
     let e = entree.trim().trim_end_matches('/');
-    let Some(reste) = e.strip_prefix("http://") else {
-        let hote = e.strip_prefix("https://").unwrap_or(e);
-        if hote.is_empty() || hote.contains('/') || hote.contains(char::is_whitespace) {
-            return Err(format!("domaines_modele : « {entree} » n'est ni un domaine ni une URL d'hôte"));
-        }
-        return Ok(format!("https://{hote}"));
+    let (clair, reste) = match e.strip_prefix("http://") {
+        Some(r) => (true, r),
+        None => (false, e.strip_prefix("https://").unwrap_or(e)),
     };
-    let hote = reste.rsplit_once(':').map_or(reste, |(h, port)| if port.chars().all(|c| c.is_ascii_digit()) { h } else { reste });
-    if reste.contains('/') || !matches!(hote, "127.0.0.1" | "localhost" | "[::1]") {
+    let hote = reste.split('/').next().unwrap_or_default();
+    if hote.is_empty() || hote.contains('@') || reste.contains(['?', '#']) || reste.contains(char::is_whitespace) || reste.split('/').any(|s| s == "..") {
+        return Err(format!("domaines_modele : « {entree} » n'est ni un domaine ni une URL d'API"));
+    }
+    if !clair {
+        return Ok(format!("https://{reste}"));
+    }
+    let nom = hote.rsplit_once(':').map_or(hote, |(h, port)| if port.chars().all(|c| c.is_ascii_digit()) { h } else { hote });
+    if !matches!(nom, "127.0.0.1" | "localhost" | "[::1]") {
         return Err(format!("domaines_modele : « {entree} » : HTTP en clair seulement vers 127.0.0.1, localhost ou [::1]"));
     }
     Ok(e.to_string())
+}
+
+/// URL d'un appel. Chaque famille d'API a sa convention d'adresse de base : compatible OpenAI,
+/// le chemin de base remplace `/v1` (`…/api/v4` + `/chat/completions`) ; API Messages, le
+/// chemin de l'appel s'ajoute entier (`…/api/anthropic` + `/v1/messages`).
+pub fn url(amont: &str, cible: &str) -> String {
+    let avec_chemin = amont.split_once("://").is_some_and(|(_, r)| r.contains('/'));
+    let cible = if avec_chemin && openai(cible) { cible.strip_prefix("/v1").unwrap_or(cible) } else { cible };
+    format!("{amont}{cible}")
+}
+
+/// En-têtes transmis sans clé d'Aplomb : ceux de l'agent, avec sa propre authentification
+/// (`perimetre.cle_de_l_agent`) ou sans aucune.
+pub fn entetes_sans_jeton(entrants: &[(String, String)], cle_agent: bool) -> Vec<(String, String)> {
+    entrants
+        .iter()
+        .filter(|(n, _)| {
+            let n = n.to_ascii_lowercase();
+            (cle_agent && (n == "authorization" || n == "x-api-key")) || (!RETIRES.contains(&n.as_str()) && !n.starts_with("proxy-"))
+        })
+        .cloned()
+        .collect()
 }
 
 /// Outils que le fournisseur exécute lui-même, hors de la vue d'Aplomb : connecteur MCP
@@ -459,8 +486,8 @@ mod tests {
         assert_eq!(amont("http://localhost:8000").unwrap(), "http://localhost:8000");
         assert!(amont("http://api.anthropic.com").is_err());
         assert!(amont("http://127.0.0.1.evil.com").is_err());
-        assert!(amont("http://127.0.0.1:80/chemin").is_err());
-        assert!(amont("https://h/chemin").is_err());
+        assert_eq!(amont("http://127.0.0.1:80/chemin").unwrap(), "http://127.0.0.1:80/chemin");
+        assert!(amont("https://h/chemin/../x").is_err());
         assert!(amont("").is_err());
     }
 
@@ -590,5 +617,25 @@ mod tests_annonces {
         a.annoncer("toolu_2", Annonce { juge: true, outil: None, ..Default::default() });
         assert!(!a.dispense_du_juge("toolu_2", "Bash"), "outil inconnu");
         assert!(!a.dispense_du_juge("inconnu", "Bash"));
+    }
+
+    #[test]
+    fn adresses_des_fournisseurs() {
+        let u = |e: &str, c: &str| url(&amont(e).unwrap(), c);
+        assert_eq!(u("api.anthropic.com", "/v1/messages"), "https://api.anthropic.com/v1/messages");
+        assert_eq!(u("https://f.example/api/paas/v4/", "/v1/chat/completions"), "https://f.example/api/paas/v4/chat/completions");
+        assert_eq!(u("https://f.example/api/anthropic", "/v1/messages"), "https://f.example/api/anthropic/v1/messages");
+        assert_eq!(u("http://127.0.0.1:11434", "/v1/chat/completions"), "http://127.0.0.1:11434/v1/chat/completions");
+        for mauvais in ["http://10.0.0.2:11434", "http://127.0.0.1@evil.example", "https://a.example@b.example", "https://a.example/x?y=1"] {
+            assert!(amont(mauvais).is_err(), "{mauvais}");
+        }
+    }
+
+    #[test]
+    fn cle_de_l_agent_seulement_si_demandee() {
+        let e: Vec<(String, String)> = ["authorization", "x-api-key", "cookie", "content-type"].iter().map(|n| (n.to_string(), "v".into())).collect();
+        let noms = |c| entetes_sans_jeton(&e, c).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        assert_eq!(noms(true), ["authorization", "x-api-key", "content-type"]);
+        assert_eq!(noms(false), ["content-type"]);
     }
 }

@@ -13,13 +13,18 @@ pub struct Juge {
     pub cfg: ConfigJuge,
     /// Hôte validé (`https://…`, ou `http://` vers la machine seulement).
     amont: String,
-    /// Jeton du modèle confié à Aplomb, pour l'API Messages.
+    /// Clé du juge si elle est enregistrée à part (`aplomb modele jeton --juge`), sinon, pour
+    /// l'API Messages, celle du modèle.
     jeton: Option<String>,
     client: reqwest::Client,
 }
 
 impl Juge {
-    pub fn nouveau(cfg: ConfigJuge, jeton: Option<String>) -> Result<Self, String> {
+    pub fn nouveau(cfg: ConfigJuge, jeton_modele: Option<String>, jeton_juge: Option<String>, domaine_modele: Option<&String>) -> Result<Self, String> {
+        // La clé du modèle ne sert au juge que s'il est chez le même fournisseur : jamais
+        // envoyée ailleurs.
+        let meme_fournisseur = domaine_modele.is_some_and(|d| aplomb_core::modele::amont(d).ok() == aplomb_core::modele::amont(&cfg.url).ok());
+        let jeton = jeton_juge.or(if cfg.api == ApiJuge::Anthropic && meme_fournisseur { jeton_modele } else { None });
         let amont = aplomb_core::modele::amont(&cfg.url).map_err(|e| format!("moniteurs.juge.url : {e}"))?;
         if cfg.delai_ms > DELAI_MAX_MS {
             return Err(format!("moniteurs.juge.delai_ms : {DELAI_MAX_MS} au plus (le hook attend 8 s le superviseur)"));
@@ -44,13 +49,17 @@ impl Juge {
         let debut = Instant::now();
         let mut r = self
             .client
-            .post(format!("{}{}", self.amont, chemin(self.cfg.api)))
+            .post(aplomb_core::modele::url(&self.amont, chemin(self.cfg.api)))
             .header("content-type", "application/json")
-            .body(requete(self.cfg.api, &self.cfg.modele, consigne, message).to_string());
+            .body(requete(&self.cfg, consigne, message).to_string());
         if let (ApiJuge::Anthropic, Some(jeton)) = (self.cfg.api, &self.jeton) {
             for (n, v) in aplomb_core::modele::entetes_amont(&[("anthropic-version".into(), "2023-06-01".into())], jeton) {
                 r = r.header(n, v);
             }
+        }
+        // API compatible OpenAI : seule la clé propre au juge est jamais envoyée.
+        if let (ApiJuge::Openai, Some(jeton)) = (self.cfg.api, &self.jeton) {
+            r = r.header("authorization", format!("Bearer {jeton}"));
         }
         let issue = async {
             let reponse = r.send().await.map_err(|e| if e.is_timeout() { "délai dépassé".to_string() } else { "injoignable".to_string() })?;

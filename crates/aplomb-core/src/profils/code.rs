@@ -878,6 +878,8 @@ mod tests {
                 domaines_autorises: vec!["crates.io".into(), "pypi.org".into()],
                 branches_protegees: vec!["main".into(), "master".into()],
                 domaines_modele: vec![],
+                modeles: vec![],
+                cle_de_l_agent: false,
                 serveurs_mcp: vec![],
             },
             politique: FichiersPolitique {
