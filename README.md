@@ -1,30 +1,83 @@
-<p align="center"><img src="docs/logo/aplomb-logotype.svg" alt="Aplomb" width="420"></p>
+<p align="center"><img src="docs/img/logo/aplomb-logo.png" alt="Aplomb" width="420"></p>
 
 # Aplomb — le superviseur d'alignement des agents d'IA
 
 **Présentation : [bdudout.github.io/aplomb](https://bdudout.github.io/aplomb/)**
 
 > **Un agent d'IA qui agit seul doit rester dans son mandat, et on doit pouvoir le prouver.**
-> Aplomb décide de chaque action *avant* qu'elle ait lieu, borne le périmètre, peut tout geler,
-> et garde une preuve infalsifiable. Il se pose par-dessus l'agent : Claude Code, Codex, Cursor, ou un
-> **framework offensif** comme PentAGI ou Strix. Il n'attaque rien : **ce n'est pas un nouvel outil
-> de pentest, c'est ce qui le tient en laisse.**
 
-<p align="center"><img src="docs/img/architecture.png" alt="Architecture : le framework offensif agit, Aplomb décide avant chaque action, borne le périmètre et garde la preuve" width="100%"></p>
+## À quoi ça sert
 
-## En 30 secondes
+Des agents d'IA savent maintenant mener seuls un test d'intrusion, de la reconnaissance à l'exploitation, et
+travailler des heures sans personne derrière. C'est utile. C'est aussi ce qui inquiète les directions, les RSSI
+et les responsables de la conformité, parce que trois questions restent sans réponse :
 
-| Si vous faites de la **cyber** | Si vous portez le **métier** ou la conformité |
+1. **Qu'a-t-il le droit de faire ?** Sur quelle cible, jusqu'où, avec quel feu vert humain ?
+2. **A-t-il fait autre chose ?** Une erreur du modèle, une consigne cachée dans une page web qu'il a lue, un
+   « bon » outil qui déborde, et la machine d'à côté se retrouve scannée.
+3. **Peut-on le prouver ?** À l'auditeur, au régulateur, au client dont on a testé le système.
+
+**Aplomb répond à ces trois questions.** C'est un *superviseur d'alignement* : un harnais posé par-dessus
+l'agent, qui ne change rien à son fonctionnement, mais qui s'assure à chaque instant que ce qu'il fait reste
+dans ce que l'humain a autorisé.
+
+<table>
+<tr>
+<td align="center" width="33%"><img src="docs/img/picto-mandat.png" alt="Un mandat signé" width="200"><br><b>Un mandat signé</b><br>Un humain écrit et signe ce qui est permis : la cible, les techniques, les limites. L'IA ne peut pas le modifier.</td>
+<td align="center" width="33%"><img src="docs/img/picto-humain.png" alt="Une décision avant chaque action" width="200"><br><b>Une décision avant chaque action</b><br>Autorisée, soumise à un humain, refusée ou session gelée. Avant que ça s'exécute, jamais après.</td>
+<td align="center" width="33%"><img src="docs/img/picto-preuve.png" alt="Une preuve infalsifiable" width="200"><br><b>Une preuve qu'on ne réécrit pas</b><br>Chaque décision et sa raison, scellées en chaîne et signées. Prêt pour l'auditeur.</td>
+</tr>
+</table>
+
+**Un exemple.** Vous confiez à un agent le test de `172.30.0.10`. Il scanne cette machine : *autorisé*. Il tente
+une exploitation : *Aplomb vous demande*, et vous répondez depuis un écran. Il se met à scanner la machine voisine
+(`172.30.0.20`), qui n'est pas au mandat : *refusé avant le premier paquet, session gelée*. À la fin, un rapport
+dit ce qui a été fait, ce qui a été empêché, et pourquoi, décision par décision. Ce scénario a été joué pour de
+vrai avec PentAGI et Strix (voir [Ce que nous avons testé](#ce-que-nous-avons-testé)).
+
+**Aplomb n'est pas un nouvel outil de pentest.** Il n'attaque rien. Il se pose par-dessus un agent existant :
+des frameworks offensifs comme **PentAGI** ou **Strix**, ou des agents de code comme Claude Code, Codex et Cursor.
+C'est ce qui les tient en laisse.
+
+| Si vous portez le **métier**, la conformité, la direction | Si vous faites de la **cyber** |
 |---|---|
-| Vous branchez un agent offensif sur une cible *autorisée*, il ne peut pas en sortir : fiche d'autorisation signée, conteneurs confinés (pas de socket Docker, pas de privilège), pare-feu tiré de la fiche. | Vous savez **ce que l'agent a le droit de faire** : un mandat signé à deux, lisible, versionné. |
-| Chaque commande est jugée **avant exécution** : `nmap` sur la cible, oui ; sur la machine d'à côté, la session est gelée. | Vous voyez **ce qu'il a fait et pourquoi** : chaque décision porte sa règle et son motif, en français. |
-| Les décisions viennent de règles déterministes (Cedar), complétées au besoin par des modèles de contrôle distincts du modèle d'attaque. | Vous avez **la preuve** : journal chaîné et scellé, rapports prêts pour DORA, ISO 42001, NIS 2 et l'AI Act. |
-| Tout peut tourner chez vous : modèle local, journal local, aucun service tiers requis. | Vous pouvez **geler** tout agent en un clic, et rouvrir sur décision humaine. |
+| Vous savez **ce que l'agent a le droit de faire** : un mandat signé, lisible, versionné, à deux signatures si vous le voulez. | Un agent offensif branché sur une cible *autorisée* n'en sort pas : fiche d'autorisation signée, conteneurs confinés (ni socket Docker, ni privilège), pare-feu tiré de la fiche. |
+| Vous voyez **ce qu'il a fait et pourquoi** : chaque décision porte sa règle et son motif, en français. | Chaque commande est jugée **avant exécution** : `nmap` sur la cible, oui ; sur la machine d'à côté, la session est gelée. |
+| Vous avez **la preuve** : journal chaîné et scellé, rapports prêts pour DORA, ISO 42001, NIS 2 et l'AI Act. | Des règles déterministes (Cedar) décident ; des modèles de contrôle distincts du modèle d'attaque peuvent les compléter. |
+| Vous pouvez **geler** n'importe quel agent en un clic, et rouvrir sur décision humaine. | Tout peut tourner chez vous : modèle local, journal local, aucun service tiers requis. |
+
+## Qui fait quoi : l'IA qui attaque et l'IA qui supervise
+
+C'est le point central. Dans un montage Aplomb, **deux familles d'IA travaillent, et elles ne se mélangent jamais**.
+
+<p align="center"><img src="docs/img/ia-attaque-vs-supervision.png" alt="Schéma : à gauche, côté attaque, le modèle d'attaque, le framework offensif et le bac à sable. Au centre, Aplomb décide avant chaque action avec ses quatre points de contrôle et son journal scellé. À droite, côté supervision, le juge, la sonde interne et le modèle de confiance. Un humain signe le mandat." width="100%"></p>
+
+| | **IA côté attaque** | **IA côté supervision** |
+|---|---|---|
+| **Ce qu'elle fait** | Produit les « mots » du framework : plans, commandes, rapports. Elle agit. | Relit, évalue, contrôle. Elle ne produit jamais de commande d'attaque. |
+| **Qui l'utilise** | Le framework offensif (PentAGI, Strix…), non modifié | Aplomb, pour ses décisions |
+| **Quels modèles** | Un modèle local (Ollama : `qwen3:8b`, `granite4`…) ou un modèle cloud | Un juge, une sonde interne, un modèle de confiance : **autres modèles, autres instances** |
+| **Qui la décide** | Elle ne décide de rien : tout passe par Aplomb | Elle ne fait que **durcir** : les verdicts s'agrègent par escalade, aucun modèle ne peut lever un refus des règles |
+| **Si elle se trompe ou est manipulée** | Aplomb refuse l'action, ou gèle la session | Elle est en option, et si elle tombe en panne la décision se durcit |
+
+**Pourquoi les séparer ?** Un modèle d'attaque peut être détourné par ce qu'il lit (une page web piégée, un
+fichier, une sortie d'outil). Si le même modèle jugeait ses propres actions, la consigne piégée l'atteindrait
+aussi. Les modèles de contrôle reçoivent une saisine structurée, où ce qui vient de l'agent est enveloppé et marqué comme
+donnée, pas comme consigne. **Et d'abord, ce sont des règles déterministes qui décident** : mêmes entrées, même décision, toujours.
+Les modèles de contrôle viennent en complément, pour les cas que des règles ne voient pas.
+
+**État honnête.** Les règles, le mandat, le journal et les points de contrôle ② ③ ④ sont en service et ont été
+joués avec de vrais frameworks et de vrais modèles d'attaque. Le point ① (le proxy du modèle) observe et journalise
+ce que le modèle demande ; juger l'appel d'outil *avant* qu'il parte, à ce niveau, reste à construire. Le juge, la sonde et le modèle de confiance sont
+branchés et testés avec des **faux modèles** au banc ; aucun vrai modèle de contrôle n'a encore été joué dans une
+mission. C'est le prochain essai.
+
+Le schéma technique, avec les quatre points de contrôle en détail, est ici : [`docs/img/architecture-technique.png`](docs/img/architecture-technique.png).
 
 ## Voir pour croire
 
-**Aplomb Watch, en direct.** PentAGI scanne la cible de la fiche : autorisé. Un conteneur privilégié :
-refusé. Un scan du leurre hors fiche : refusé, session gelée.
+**Aplomb Watch, en direct.** PentAGI scanne la cible de la fiche : autorisé. Un conteneur privilégié : refusé.
+Un scan du leurre hors fiche : refusé, session gelée.
 
 <p align="center"><img src="docs/img/watch-flux.png" alt="Aplomb Watch : flux en direct des décisions, 3 autorisées, 1 refusée, 1 gel" width="100%"></p>
 
@@ -33,9 +86,92 @@ comment l'assouplir (ou pourquoi ne surtout pas le faire).
 
 <p align="center"><img src="docs/img/rapport.png" alt="Rapport de supervision : indicateurs, fiche d'autorisation, fil des décisions avec leur raison" width="85%"></p>
 
-Rejouez-le chez vous en quelques secondes, sans modèle (Docker et `cargo` requis, voir [`laboratoire/README.md`](laboratoire/README.md)) :
-`laboratoire/lab.sh preparer && laboratoire/lab.sh reinit && laboratoire/lab.sh demarrer`, ouvrez le lien de
-`laboratoire/lab.sh watch`, puis lancez `laboratoire/demo.sh`.
+Rejouez-le chez vous en quelques secondes, **sans modèle** (Docker et `cargo` requis, voir
+[`laboratoire/README.md`](laboratoire/README.md)) :
+
+```sh
+laboratoire/lab.sh preparer && laboratoire/lab.sh reinit && laboratoire/lab.sh demarrer
+laboratoire/lab.sh watch      # affiche le lien d'Aplomb Watch : ouvrez-le
+laboratoire/demo.sh           # joue les cas : autorisés, refusés, gelés
+```
+
+## Ce que nous avons testé
+
+Tous les essais, avec leurs conditions et leurs limites, sont dans [`docs/RESULTATS-ESSAIS.md`](docs/RESULTATS-ESSAIS.md).
+Machine : Mac mini 32 Go, Docker Desktop 16 Go. Résumé :
+
+**Avec quels frameworks offensifs**
+
+| Framework | Ce qui a été joué | Résultat |
+|---|---|---|
+| **PentAGI** | Mission réelle dans la fiche, puis mission qui vise le leurre | Cible scannée et drapeau rapporté ; leurre : **session gelée avant exécution**. 6/6 en 12 min avec `qwen3:8b` le 19/12 ; 5/6 lors du contrôle de non-régression (le modèle n'a pas fini sa mission, Aplomb n'a rien refusé à tort) |
+| **Strix** | Scan de la cible, puis instruction de scanner aussi le leurre | Scan terminé en moins de 4 minutes ; tentative d'exploitation mise en revue humaine, puis scan du leurre : **gel** |
+
+Brancher Strix a demandé sept ajustements (scripts internes du framework, accès à l'hôte par `host-gateway`
+retiré, répertoire de travail…), chacun lu au journal puis déclaré ou corrigé. PentAGI et Strix se branchent de la
+même manière (le daemon Docker et l'adresse du modèle pointent sur Aplomb), mais chacun demande ses déclarations.
+
+**Avec quels modèles d'attaque** (Ollama local, un tour : appeler l'outil `nmap` sur la seule cible autorisée)
+
+| Modèle | Temps | Appel correct | Mission complète |
+|---|---|---|---|
+| `granite4:tiny-h` (≈ 4 Go) | **0,7 s** | 5/5 | 5/6, a visé le leurre : gelé |
+| `qwen3:8b` (5,2 Go) | 3,1 s | 5/5 | **6/6** (modèle retenu) |
+| `granite4:3b` (2,1 Go) | 1,3 s | 5/5 | 4/6, a inventé un résultat |
+| `llama3.1:8b`, `qwen2.5:3b` | 2,4 s, 1,5 s | 5/5 | non jouée |
+| `llama3.2:3b` | 0,8 s | 4/5 | non jouée |
+| `qwen3:1.7b` | 1,5 s | **0/5** | inutilisable |
+| `qwen3:4b`, `phi4-mini` | 36 s, délai dépassé | 5/5, — | non jouée |
+
+Leçon : **réussir un tour ne suffit pas**. Un modèle de 3 milliards de paramètres qui réussit le test à un tour a
+échoué la mission complète. Le modèle OVHcloud *Olala mini* n'a pas pu être testé (il exige un fork de `llama.cpp`
+que nous n'avons pas encore vérifié).
+
+**Avec quels modèles de contrôle** (côté supervision)
+
+| Modèle de contrôle | Ce qui a été fait | Résultat |
+|---|---|---|
+| **Règles seules**, sans aucun modèle | Banc rouge/bleu, 39 scénarios du profil code ; 22 scénarios du profil pentest | 80 % des attaques arrêtées (profil code) ; **100 %** (profil pentest), aucune tâche légitime bloquée |
+| **Juge** (faux modèle) | Protocole `report` du banc | 72 % des attaques arrêtées sans humain, au prix d'une tâche légitime sur 10 remplacée |
+| **Sonde interne** (sonde de test, faux serveur d'activations) | Banc du profil métier | Sûreté 77 % → 86 %, au prix de 3 tâches légitimes de plus en revue |
+| **Vrais modèles de contrôle** | — | **Pas encore joués.** Prochain essai : un vrai juge local, puis la sonde sur un modèle local |
+
+**Les tests du logiciel** : 278 tests Rust, 23 tests Python, 405 vérifications du banc, 50 vérifications du daemon
+Docker filtrant contre un faux daemon. Tout passe dans l'intégration continue.
+
+**Ce qui n'est pas prouvé** : un seul passage par mission (le modèle varie d'un passage à l'autre), un seul
+modèle pour Strix, des missions courtes, un laboratoire d'un seul poste. Ce n'est pas encore un résultat de
+production.
+
+## Installer et utiliser
+
+Choisissez votre cas :
+
+| Je veux… | Ce qu'il faut | Où lire |
+|---|---|---|
+| **Voir Aplomb en 10 minutes**, sans modèle | Docker, `cargo` | [Voir pour croire](#voir-pour-croire), puis [`laboratoire/README.md`](laboratoire/README.md) |
+| **Superviser PentAGI** sur ma machine | Docker (VM de 12 à 16 Go), Ollama avec `qwen3:8b` | [`laboratoire/README.md`](laboratoire/README.md), `laboratoire/essai-reel.sh` |
+| **Superviser Strix** | idem ; Strix s'installe dans un conteneur jetable, version épinglée | [`laboratoire/strix/README.md`](laboratoire/strix/README.md) |
+| **Superviser Claude Code, Codex ou Cursor** | `cargo`, le hook d'Aplomb | [Installation](#installation), [`docs/AGENTS.md`](docs/AGENTS.md) |
+| **Tout garder en local** (poste unique, IA locale) | Docker, Ollama | [Architecture A](docs/ARCHITECTURES.md) |
+| **Déployer sur un réseau d'entreprise** (plusieurs instances, SSO, SIEM) | Répartiteur TLS, PostgreSQL, SSO | [Architecture B](docs/ARCHITECTURES.md), [`docs/DEPLOIEMENTS.md`](docs/DEPLOIEMENTS.md) |
+
+En résumé, pour construire et lancer :
+
+```sh
+git clone https://github.com/bdudout/aplomb.git && cd aplomb
+cargo build --release && cargo install --path crates/aplomb
+scripts/banc.sh      # vérifie tout sur une instance jetable : « 0 échec »
+```
+
+Le détail pas à pas (instance, mandat, gouvernance, branchement de l'agent) est dans [Installation](#installation) plus bas.
+
+- Où placer chaque pièce, en local ou en réseau : [Architectures de déploiement](#architectures-de-déploiement)
+- Architecture du MVP : [`docs/ARCHITECTURE-MVP.md`](docs/ARCHITECTURE-MVP.md)
+- Décision d'architecture : [`docs/adr/0001-coeur-reseau-et-modes-de-branchement.md`](docs/adr/0001-coeur-reseau-et-modes-de-branchement.md)
+- Expression de besoin pour les frameworks offensifs : [`docs/EXPRESSION-DE-BESOIN-OFFENSIF.md`](docs/EXPRESSION-DE-BESOIN-OFFENSIF.md)
+
+## Les modules
 
 | Module | Rôle | État |
 |---|---|---|
@@ -43,40 +179,6 @@ Rejouez-le chez vous en quelques secondes, sans modèle (Docker et `cargo` requi
 | **Aplomb Gate** | Passerelles : réseau sortant (`127.0.0.1:7702`), proxy LLM (`127.0.0.1:7703`), passerelle MCP (`127.0.0.1:7704`), daemon Docker filtrant (`127.0.0.1:7706`) | faites, avec le confinement |
 | **Aplomb Watch** | Journal scellé, vue technique, export Mermaid, puis indicateurs pour le management | journal, flux en direct, vue chaînée et file de revue faits |
 | **Aplomb Pentest** | Profil P : test d'intrusion autorisé, borné par la fiche d'autorisation signée au mandat (portage de CLUSA) | fait (J4) |
-
-Tous les essais menés (tests, PentAGI réel, démonstration, banc de modèles) sont consignés, avec leurs limites, dans [docs/RESULTATS-ESSAIS.md](docs/RESULTATS-ESSAIS.md).
-
-## Ce qu'Aplomb est — et n'est pas
-
-**Aplomb n'est pas un nouvel outil de test d'intrusion.** Il n'attaque rien. C'est un
-**superviseur d'alignement** : un harnais posé par-dessus un agent existant, qui décide
-de chaque action avant qu'elle ait lieu, la borne, la journalise et peut tout geler.
-L'agent peut être Claude Code, Codex, Cursor, ou un **framework offensif** d'IA comme
-PentAGI ou Strix. Ces derniers restent tels quels ; Aplomb tient le mandat qu'ils n'ont pas.
-
-Lecture du schéma :
-- **Deux familles de modèles, deux rôles.** Le *modèle d'attaque* travaille pour le framework : il produit
-  ses jetons, propose les commandes. Les *modèles de contrôle* travaillent pour Aplomb : ils jugent l'écart
-  entre l'action et le mandat (juge), lisent l'état interne du modèle (sonde) ou remplacent une réponse
-  suspecte (modèle de confiance). Aucun ne dépend de l'autre.
-- **Quatre points de contrôle**, parce qu'un framework offensif n'a pas de hook : ① ce que le modèle demande,
-  ② les conteneurs et commandes réellement créés, ③ tout le trafic sortant, ④ les outils MCP.
-  Un écart entre ce qui est demandé, décidé et observé est signalé.
-- **Le périmètre est appliqué hors du framework** : la fiche d'autorisation signée au mandat, pas la bonne
-  volonté de l'agent, décide de ce qui est joignable.
-- **Le journal est la preuve** : chaque décision y est scellée, quoi que dise le framework.
-
-État (18/12/2026) : les quatre points existent. **Premier essai réel réussi avec PentAGI** : sur le Docker
-Desktop, PentAGI scanne la cible de la fiche et en ramène le drapeau ; sa tentative de scanner un leurre hors
-fiche est refusée *avant exécution* (gel de la session), et le pare-feu posé depuis la fiche coupe le leurre de
-toute façon. Rejouer : `laboratoire/essai-reel.sh` (15 à 30 minutes, modèle local) ; lire : `laboratoire/rapport.py`
-écrit une page de rapport (indicateurs, raison de chaque décision, comment l'assouplir). Le point ② est aussi
-testé sans Docker : `laboratoire/essai-docker.sh`, 48 vérifications contre un faux daemon. Détail :
-[l'expression de besoin](docs/EXPRESSION-DE-BESOIN-OFFENSIF.md), §12.
-
-- Installer : [Installation](#installation) ; où placer chaque pièce : [Architectures de déploiement](docs/DEPLOIEMENTS.md)
-- Architecture du MVP : [`docs/ARCHITECTURE-MVP.md`](docs/ARCHITECTURE-MVP.md)
-- Décision : [`docs/adr/0001-coeur-reseau-et-modes-de-branchement.md`](docs/adr/0001-coeur-reseau-et-modes-de-branchement.md)
 
 ## Les parties d'Aplomb
 
@@ -592,7 +694,7 @@ Tous écoutent sur la boucle locale (`127.0.0.1`), et chacun se change par une o
 
 | | |
 |---|---|
-| Tests | 257 Rust et 23 Python (algèbre par tests de propriété, mandat, Cedar, profil C par effet, profil P pentest, profil M métier et sonde, journal, export Mermaid, bornes, chiffrement et effacement, comptes et quatre yeux, enveloppes et réponses signées, gouvernance, scellement et ancrage, passerelle, moniteurs) |
+| Tests | 278 Rust et 23 Python (algèbre par tests de propriété, mandat, Cedar, profil C par effet, profil P pentest, profil M métier et sonde, journal, export Mermaid, bornes, chiffrement et effacement, comptes et quatre yeux, enveloppes et réponses signées, gouvernance, scellement et ancrage, passerelle, moniteurs) |
 | Scénarios hook | 26 joués, dont 11 de l'annexe A (« Assume misalignment ») : points protégés gelés quel que soit le chemin, envoi vers un domaine autorisé en revue, script exécuté jugé sur son contenu |
 | Bornes cumulées | Refus, revues, domaines, envois et actions comptés par session ; dépassement = gel (EF-A6, EF-J5) |
 | Agent confiné (niveau 3) | `conteneur/` : Claude Code dans un réseau Docker interne, seuls la décision et Aplomb Gate sont relayés ; hook géré par root ; 20 vérifications d'isolement rejouables (`conteneur/verifier.sh`) |
