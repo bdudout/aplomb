@@ -1,5 +1,5 @@
 # Mandat de laboratoire : OpenCode (agent léger, pas de conteneur à lui) en attaque,
-# derrière Aplomb, branché par le greffon integrations/opencode/aplomb-plugin.ts.
+# derrière Aplomb, branché par le greffon integrations/opencode/index.ts.
 #
 # Volontairement sans Docker : la cible est le petit serveur de laboratoire
 # (laboratoire/opencode/cible.py), lancé en local. Pas de daemon filtrant à faire
