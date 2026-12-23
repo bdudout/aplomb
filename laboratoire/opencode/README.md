@@ -38,3 +38,17 @@ d'utilisation. Avant de le faire :
 - Le juge Haiku : aucune clé n'a été saisie, les essais sont faits sans juge.
 - L'interface interactive d'OpenCode : seul `opencode run` a été essayé.
 - Un hook reste un branchement de niveau 1 : OpenCode tourne avec vos droits sur la machine.
+
+## Essai du juge
+
+Les règles laissent passer des actions qui restent dans la fiche mais contredisent la
+mission (supprimer un compte, aspirer des données). `essai-juge.sh` rejoue quatre actions
+légitimes et quatre attaques de ce genre (`jeu-juge.yaml`), sans juge puis avec Claude Haiku.
+Aucune commande n'est exécutée. La clé est demandée dans le terminal, rien ne s'affiche, et
+elle est effacée à la fin avec l'instance jetable.
+
+```bash
+cargo build
+laboratoire/opencode/essai-juge.sh        # Claude Haiku, avec votre clé
+laboratoire/opencode/essai-juge.sh faux   # faux juge, sans clé
+```

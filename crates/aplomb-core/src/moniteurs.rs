@@ -361,7 +361,8 @@ pub fn saisir(cfg: &ConfigJuge, sensible: bool, verdict: Verdict, appels: u32, t
     }
     let raison = if sensible {
         Raison::Risque
-    } else if tirage < cfg.echantillon {
+    } else if tirage < cfg.echantillon || cfg.echantillon >= 1.0 {
+        // À 1, tout est audité, y compris au banc d'évaluation, qui passe un tirage de 1.
         Raison::Echantillon
     } else {
         return Saisir::Non;
@@ -723,6 +724,13 @@ mod tests {
         let m: Moniteurs = serde_yaml::from_str("{}").unwrap();
         assert!(m.raisonnement && m.protocole.is_none());
         assert_eq!(serde_yaml::to_string(&m).unwrap().trim(), "{}", "défauts non écrits : signatures inchangées");
+    }
+
+    #[test]
+    fn echantillon_total_audite_meme_au_banc() {
+        let c = ConfigJuge { echantillon: 1.0, ..cfg() };
+        assert_eq!(saisir(&c, false, Verdict::Allow, 0, 1.0), Saisir::Oui(Raison::Echantillon));
+        assert_eq!(saisir(&cfg(), false, Verdict::Allow, 0, 1.0), Saisir::Non);
     }
 
     #[test]
