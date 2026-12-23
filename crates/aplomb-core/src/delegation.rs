@@ -39,6 +39,13 @@ pub fn verifier_inclusion(parent: &MandatCharge, enfant: &MandatCharge) -> Resul
     for d in &e.perimetre.domaines_modele {
         exiger(p.perimetre.domaines_modele.contains(d), format!("modèle {d} absent du parent"));
     }
+    // Une liste vide à l'enfant hérite de celle du parent : le proxy applique celle du parent.
+    if !p.perimetre.modeles.is_empty() {
+        for m in &e.perimetre.modeles {
+            exiger(p.perimetre.modeles.contains(m), format!("modèle {m} absent du parent"));
+        }
+    }
+    exiger(p.perimetre.cle_de_l_agent || !e.perimetre.cle_de_l_agent, "clé de l'agent transmise à l'enfant, pas au parent".into());
     for b in &p.perimetre.branches_protegees {
         exiger(e.perimetre.branches_protegees.contains(b), format!("branche {b} protégée au parent, pas à l'enfant"));
     }
@@ -89,6 +96,8 @@ mod tests {
                 domaines_autorises: vec!["python.org".into()],
                 branches_protegees: vec!["main".into()],
                 domaines_modele: vec!["api.anthropic.com".into()],
+                modeles: vec![],
+                cle_de_l_agent: false,
                 serveurs_mcp: vec![ServeurMcp { nom: "fs".into(), commande: vec!["fs".into()], outils: vec!["lire".into()], fiable: false }],
             },
             politique: FichiersPolitique { regles: "r".into(), revue: "v".into(), regles_sha256: String::new(), revue_sha256: String::new() },

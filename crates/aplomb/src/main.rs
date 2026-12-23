@@ -597,7 +597,11 @@ enum CommandePhrase {
 #[derive(Subcommand)]
 enum CommandeModele {
     /// Enregistre le jeton du modèle (clé d'API, ou `claude setup-token`), saisi sans affichage.
-    Jeton,
+    Jeton {
+        /// La clé propre au juge (modèle de contrôle), distincte de celle de l'agent.
+        #[arg(long)]
+        juge: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -709,7 +713,7 @@ fn main() -> ExitCode {
         Commande::Deverrouiller { duree } => deverrouillage::deverrouiller(duree),
         Commande::Verrouiller => deverrouillage::verrouiller(),
         Commande::ServiceCle { secondes } => deverrouillage::servir(std::time::Duration::from_secs(secondes)),
-        Commande::Modele { commande: CommandeModele::Jeton } => cle_maitresse::enregistrer_jeton_modele(),
+        Commande::Modele { commande: CommandeModele::Jeton { juge } } => cle_maitresse::enregistrer_jeton(juge),
         Commande::Cles { commande: CommandeCles::Migrer { coffre, comptes, cles } } => {
             migrer(&coffre, &comptes.unwrap_or_else(admin::dossier_cles), &cles)
         }

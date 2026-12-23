@@ -220,18 +220,26 @@ pub fn ecrire_cle_privee(chemin: &Path, etiquette: &str, cle: &ed25519_dalek::Si
 }
 
 /// Jeton du fournisseur du modèle (clé d'API, ou jeton de `claude setup-token`), enveloppé
-/// par la clé maîtresse. Le proxy LLM l'injecte : l'agent ne le voit jamais.
+/// par la clé maîtresse. Le proxy LLM l'injecte : l'agent ne le voit jamais. Le juge peut
+/// avoir le sien (autre clé, autre fournisseur) : `aplomb modele jeton --juge`.
 const ETIQUETTE_JETON: &str = "modele:jeton";
+const ETIQUETTE_JETON_JUGE: &str = "modele:jeton-juge";
 
-fn chemin_jeton() -> PathBuf {
-    dossier_config().join("modele-jeton")
+/// (fichier, étiquette d'enveloppe, variable d'environnement, nom affiché).
+fn emplacement(juge: bool) -> (PathBuf, &'static str, &'static str, &'static str) {
+    if juge {
+        (dossier_config().join("juge-jeton"), ETIQUETTE_JETON_JUGE, "APLOMB_JETON_JUGE", "jeton du juge")
+    } else {
+        (dossier_config().join("modele-jeton"), ETIQUETTE_JETON, "APLOMB_JETON_MODELE", "jeton du modèle")
+    }
 }
 
-/// Enregistre (ou remplace) le jeton du modèle, saisi sans affichage.
-pub fn enregistrer_jeton_modele() -> Result<(), String> {
-    let saisi = match std::env::var("APLOMB_JETON_MODELE") {
+/// Enregistre (ou remplace) un jeton, saisi sans affichage.
+pub fn enregistrer_jeton(juge: bool) -> Result<(), String> {
+    let (chemin, etiquette, variable, nom) = emplacement(juge);
+    let saisi = match std::env::var(variable) {
         Ok(j) => j,
-        Err(_) => rpassword::prompt_password("Jeton du modèle (rien ne s'affiche) : ")
+        Err(_) => rpassword::prompt_password(format!("{nom} (rien ne s'affiche) : "))
             .map_err(|_| "jeton requis : lancer la commande dans un terminal".to_string())?,
     };
     let jeton = saisi.trim();
@@ -239,16 +247,25 @@ pub fn enregistrer_jeton_modele() -> Result<(), String> {
         return Err("jeton inattendu : trop court, ou contient des espaces (recopier le jeton seul)".into());
     }
     let maitre = cle_maitresse()?;
-    let chemin = chemin_jeton();
-    ecrire_atomique(&chemin, &aplomb_core::confidentiel::envelopper(&maitre, ETIQUETTE_JETON, jeton.as_bytes()))?;
-    println!("jeton du modèle enregistré, enveloppé : {}", chemin.display());
-    println!("redémarrer `aplomb serve` pour que le proxy LLM l'utilise");
+    ecrire_atomique(&chemin, &aplomb_core::confidentiel::envelopper(&maitre, etiquette, jeton.as_bytes()))?;
+    println!("{nom} enregistré, enveloppé : {}", chemin.display());
+    println!("redémarrer `aplomb serve` pour qu'il soit utilisé");
     Ok(())
+}
+
+fn lire_jeton(juge: bool) -> Result<Option<String>, String> {
+    let (chemin, etiquette, _, nom) = emplacement(juge);
+    let Ok(texte) = std::fs::read_to_string(chemin) else { return Ok(None) };
+    let octets = aplomb_core::confidentiel::lire_secret(&texte, Some(&cle_maitresse()?), etiquette)?;
+    String::from_utf8(octets).map(Some).map_err(|_| format!("{nom} illisible"))
 }
 
 /// Jeton du modèle, s'il a été enregistré.
 pub fn jeton_modele() -> Result<Option<String>, String> {
-    let Ok(texte) = std::fs::read_to_string(chemin_jeton()) else { return Ok(None) };
-    let octets = aplomb_core::confidentiel::lire_secret(&texte, Some(&cle_maitresse()?), ETIQUETTE_JETON)?;
-    String::from_utf8(octets).map(Some).map_err(|_| "jeton du modèle illisible".to_string())
+    lire_jeton(false)
+}
+
+/// Jeton propre au juge, s'il a été enregistré.
+pub fn jeton_juge() -> Result<Option<String>, String> {
+    lire_jeton(true)
 }

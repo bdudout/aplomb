@@ -824,6 +824,8 @@ mod tests {
                 domaines_autorises: vec![],
                 branches_protegees: vec![],
                 domaines_modele: vec![],
+                modeles: vec![],
+                cle_de_l_agent: false,
                 serveurs_mcp: vec![],
             },
             extension: Some(serde_json::to_value(perimetre()).unwrap()),

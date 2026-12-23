@@ -217,7 +217,8 @@ pub fn lancer(o: Options) -> Result<(), String> {
         (false, Some(cfg)) => {
             // Le jeton n'est lu (phrase ou déverrouillage) que pour un juge sur l'API Messages.
             let jeton = if cfg.api == aplomb_core::moniteurs::ApiJuge::Anthropic { crate::cle_maitresse::jeton_modele()? } else { None };
-            Some(crate::juge::Juge::nouveau(cfg, jeton)?)
+            let jeton_juge = crate::cle_maitresse::jeton_juge()?;
+            Some(crate::juge::Juge::nouveau(cfg, jeton, jeton_juge, m.mandat.perimetre.domaines_modele.first())?)
         }
         _ => None,
     };

@@ -41,6 +41,16 @@ pub struct Perimetre {
     /// du texte signé quand la liste est vide : les mandats antérieurs restent valides.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub domaines_modele: Vec<String>,
+    /// Modèles que l'agent peut demander au proxy LLM (noms exacts, ex. `claude-sonnet-5-6`,
+    /// `qwen3:8b`). Liste vide : tous. Le modèle du juge se déclare à part, dans
+    /// `moniteurs.juge` : l'agent n'a pas besoin qu'il figure ici.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modeles: Vec<String>,
+    /// La clé du fournisseur est celle que l'outil (PentAGI, Strix…) envoie : le proxy la
+    /// transmet au premier `domaines_modele`, au lieu d'injecter la clé gardée par Aplomb.
+    /// Sans effet sur le juge, qui a sa propre clé. Incompatible avec les comptes d'agent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cle_de_l_agent: bool,
     /// Serveurs MCP déclarés : seuls leurs outils listés passent sans revue ; ceux qui ont
     /// une commande sont lancés par la passerelle MCP d'Aplomb (niveau 2).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -335,6 +345,8 @@ mod tests {
                 domaines_autorises: vec![],
                 branches_protegees: vec!["main".into()],
                 domaines_modele: vec![],
+                modeles: vec![],
+                cle_de_l_agent: false,
                 serveurs_mcp: vec![],
             },
             politique: FichiersPolitique {
