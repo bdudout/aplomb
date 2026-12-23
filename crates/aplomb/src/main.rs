@@ -129,11 +129,11 @@ enum Commande {
         /// Mode de branchement déclaré au journal : `hook-claude-code` (niveau 1, défaut) ou
         /// `conteneur-isole` (niveau 3, hook installé par l'image du conteneur de l'agent).
         /// Défaut : `hook-<agent>`.
-        #[arg(long, value_parser = ["hook-claude-code", "hook-codex", "hook-cursor", "conteneur-isole"])]
+        #[arg(long, value_parser = ["hook-claude-code", "hook-codex", "hook-cursor", "hook-opencode", "conteneur-isole"])]
         branchement: Option<String>,
         /// Agent qui appelle le hook : claude-code (défaut), codex, cursor. Son format
         /// d'événement et de réponse ; le mandat doit le nommer (`agent:`).
-        #[arg(long, default_value = "claude-code", value_parser = ["claude-code", "codex", "cursor"])]
+        #[arg(long, default_value = "claude-code", value_parser = ["claude-code", "codex", "cursor", "opencode"])]
         agent: String,
     },
     /// Prépare tout en une commande : comptes, confiance, cosignatures. Seul par défaut ;
