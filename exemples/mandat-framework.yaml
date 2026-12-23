@@ -13,6 +13,8 @@ perimetre:
   racine: /srv/agent-framework
   # Proxy LLM :7703 : premier domaine = amont (ici Ollama local, API compatible OpenAI).
   domaines_modele: ["http://127.0.0.1:11434"]
+  # modeles: [qwen3:8b]     # modèles que l'outil peut demander ; absent : tous
+  # cle_de_l_agent: true    # la clé configurée dans l'outil est transmise au fournisseur
   # Aplomb Gate :7702 : seuls ces domaines sont joignables par le proxy sortant.
   domaines_autorises: [duckduckgo.com, fr.wikipedia.org]
 politique:
