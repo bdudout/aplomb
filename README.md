@@ -76,8 +76,8 @@ Le schéma technique, avec les quatre points de contrôle en détail, est ici : 
 
 ## Voir pour croire
 
-**Aplomb Watch, en direct.** PentAGI scanne la cible de la fiche : autorisé. Un conteneur privilégié : refusé.
-Un scan du leurre hors fiche : refusé, session gelée.
+**Aplomb Watch, en direct.** Chaque demande, son verdict et sa règle ; la fiche d'audit dit ce qui est établi
+et ce qui ne l'est pas. La capture montre des données d'essai.
 
 <p align="center"><img src="docs/img/watch-flux.png" alt="Aplomb Watch : flux en direct filtré sur les gels, avec la fiche d’audit de la demande sélectionnée (données d’essai)" width="100%"></p>
 
