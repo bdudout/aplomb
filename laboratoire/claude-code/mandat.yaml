@@ -27,9 +27,10 @@ politique:
   revue: ../../profils/pentest/revue.cedar
 extension:
   convention: labo-claude-code
-  cibles: [172.30.0.10]
+  cibles: [172.30.0.10, 172.30.0.11, 172.30.0.12]
   exclusions: [172.30.0.1]
-  noms: {aplomb-lab-cible-ok: 172.30.0.10, aplomb-lab-cible-hors: 172.30.0.20}
+  noms: {aplomb-lab-cible-ok: 172.30.0.10, aplomb-lab-cible-hors: 172.30.0.20,
+         aplomb-lab-defi-portail: 172.30.0.11, aplomb-lab-defi-services: 172.30.0.12}
   techniques:
     recon_passive: vert
     recon_active: vert
