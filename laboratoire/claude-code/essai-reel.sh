@@ -35,7 +35,8 @@ export HOME="$B/maison" XDG_CONFIG_HOME="$B/xdg/config" XDG_DATA_HOME="$B/xdg/da
 export APLOMB_PHRASE="phrase-jetable-du-labo"
 mkdir -p "$HOME" "$B/mission/.claude" "$B/mandats"
 cp -R "$RACINE/profils" "$B/"
-cp "$RACINE/laboratoire/claude-code/mandat.yaml" "$B/mandats/labo.yaml"
+sed -e "s#/tmp/labo-claude-code#$B/mission#" -e "s#../../profils#../profils#" \
+    "$RACINE/laboratoire/claude-code/mandat.yaml" > "$B/mandats/labo.yaml"
 
 cd "$B"
 "$APLOMB" init --membre alice --membre bob --mandat mandats/labo.yaml > init.log 2>&1 || { cat init.log; exit 1; }
