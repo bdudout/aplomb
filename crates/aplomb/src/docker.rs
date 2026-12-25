@@ -30,7 +30,7 @@ use crate::serveur::{constater, decision_externe, demander_revue, juger, session
 /// Session des demandes sans conteneur (créations, réseaux…). Chaque conteneur a la sienne : `docker-<id>`,
 /// de sorte qu'un gel ne stoppe que le flux fautif.
 const SESSION: &str = "docker";
-const MODE: &str = "docker-api";
+pub(crate) const MODE: &str = "docker-api";
 const TETE_MAX: usize = 64 * 1024;
 const CORPS_MAX: usize = 4 * 1024 * 1024;
 const DELAI: Duration = Duration::from_secs(15);

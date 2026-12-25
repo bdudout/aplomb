@@ -60,7 +60,7 @@ pub fn modules_instance(i: &Instance) -> Vec<Module> {
             true,
             "approbation: {delai_s: 300} dans le mandat",
         ),
-        m("watch-gouvernance", Etape::Visualisation, Facon::Integre, "onglets Flux, Vue chaînée, Consommation, Gouvernance, Modules", true, "toujours actif"),
+        m("watch-gouvernance", Etape::Visualisation, Facon::Integre, "vues Mandat signé, Flux, Vue chaînée, Journal, Gouvernance, Consommation, Tableaux, Configuration, Modules, Points de collecte", true, "toujours actif"),
         m("comptes-quatre-yeux", Etape::Identite, Facon::Integre, "comptes cosignés, rôles, quatre yeux en option, Touch ID pour la clé", true, "aplomb compte …"),
     ];
     // État partagé (étape 5) : gels communs à plusieurs instances ; dégel à quatre yeux si la gouvernance l'exige.
