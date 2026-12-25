@@ -20,7 +20,7 @@ aplomb hook ──HTTP──▶ aplomb serve ── API décision :7700 ─┐
                      │                                │  POST /v1/observe  → journal du résultat
                      │                                │  GET  /v1/health
                      │                                │
-                     ├─ API administration :7701 ─────┤  GET  /           → vue technique
+                     ├─ API administration :7701 ─────┤  GET  /           → Aplomb Watch   
                      │  (jamais exposée à l'agent)    │  GET  /admin/events (SSE), POST /admin/gel, /admin/degel
                      │                                │  GET  /admin/verify (vérifie la chaîne du journal)
                      ▼
@@ -59,7 +59,8 @@ aplomb hook ──HTTP──▶ aplomb serve ── API décision :7700 ─┐
 | `crates/aplomb/src/serveur.rs` | API décision (7700) et API administration (7701) séparées |
 | `crates/aplomb/src/mcp.rs`, `crates/aplomb-core/src/mcp.rs` | Passerelle MCP (7704) : serveurs du mandat lancés par Aplomb, appels jugés, définitions épinglées |
 | `crates/aplomb-core/src/delegation.rs` | Inclusion d'un mandat de sous-agent dans son parent (EF-B6) |
-| `crates/aplomb/src/ui.html` | Vue technique minimale (flux temps réel) |
+| `crates/aplomb/src/ui.html`, `ui.css`, `ui.js`, `ui-modele.js` | Aplomb Watch : page, styles, affichage, logique testée sans navigateur |
+| `crates/aplomb/src/watch.rs` | Données en lecture seule de la vue (fiche du mandat, intervalle, scellés) et ses tests |
 | `profils/code/` | Règles Cedar et mandat type du profil C |
 | `exemples/mandat.yaml` | Modèle de mandat (l'instance — mandats, comptes, confiance — n'est pas versionnée) |
 

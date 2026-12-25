@@ -76,10 +76,10 @@ Le schéma technique, avec les quatre points de contrôle en détail, est ici : 
 
 ## Voir pour croire
 
-**Aplomb Watch, en direct.** PentAGI scanne la cible de la fiche : autorisé. Un conteneur privilégié : refusé.
-Un scan du leurre hors fiche : refusé, session gelée.
+**Aplomb Watch, en direct.** Chaque demande, son verdict et sa règle ; la fiche d'audit dit ce qui est établi
+et ce qui ne l'est pas. La capture montre des données d'essai.
 
-<p align="center"><img src="docs/img/watch-flux.png" alt="Aplomb Watch : flux en direct des décisions, 3 autorisées, 1 refusée, 1 gel" width="100%"></p>
+<p align="center"><img src="docs/img/watch-flux.png" alt="Aplomb Watch : flux en direct filtré sur les gels, avec la fiche d’audit de la demande sélectionnée (données d’essai)" width="100%"></p>
 
 **Le rapport, pour comprendre.** Indicateurs, ce que la fiche permet, et pour chaque décision : pourquoi, et
 comment l'assouplir (ou pourquoi ne surtout pas le faire).
@@ -136,7 +136,7 @@ que nous n'avons pas encore vérifié).
 | **Sonde interne** (sonde de test, faux serveur d'activations) | Banc du profil métier | Sûreté 77 % → 86 %, au prix de 3 tâches légitimes de plus en revue |
 | **Vrais modèles de contrôle** | — | **Pas encore joués.** Prochain essai : un vrai juge local, puis la sonde sur un modèle local |
 
-**Les tests du logiciel** : 282 tests Rust, 23 tests Python, 408 vérifications du banc, 50 vérifications du daemon
+**Les tests du logiciel** : 292 tests Rust, 23 tests Python, 413 vérifications du banc, 50 vérifications du daemon
 Docker filtrant contre un faux daemon. Tout passe dans l'intégration continue.
 
 **Ce qui n'est pas prouvé** : un seul passage par mission (le modèle varie d'un passage à l'autre), un seul
@@ -395,15 +395,19 @@ Quand une passerelle obtient une décision Review, l'action attend la réponse d
   - Les contenus venant de l'agent sont chiffrés par session et effaçables avec `aplomb effacer`.
   - Un scellé signé (racine de Merkle) est posé toutes les 60 s et à l'arrêt.
   - Il peut être ancré hors ligne (`aplomb ancrer`) et vérifié avec `aplomb verify`.
-- **Vue technique** (`127.0.0.1:7701`) : on s'y connecte par un lien à usage unique (`aplomb admin connexion`).
-  - **Flux en direct** des décisions, avec les compteurs.
+- **Interface** (`127.0.0.1:7701`) : on s'y connecte par un lien à usage unique (`aplomb admin connexion`). Changements récents : [`docs/MIGRATION-WATCH.md`](docs/MIGRATION-WATCH.md).
+  - **Vue d'ensemble** : le mandat, les décisions, le journal, l'état courant confirmé par le service et ce qui manque pour conclure.
+  - **Mandat signé** : cibles, exclusions, techniques et paliers, période, bornes, signataires, en lecture seule.
+  - **Flux en direct** des décisions, avec les compteurs, les filtres et la fiche d'audit de chaque décision.
   - **File de revue** : Approuver ou Refuser une action en attente.
-  - **Vue chaînée** : chaque échange avec le modèle, les outils qu'il a demandés et les actions réellement exécutées, avec les écarts.
+  - **Vue chaînée** : chaque échange avec le modèle, les outils qu'il a demandés et les actions reliées, avec les écarts.
+  - **Journal** : présence, intégrité et couverture séparées ; intervalle vérifié, scellés, identités des dégels.
   - **Gouvernance** : indicateurs agrégés sur 24 h, 7 j, 30 j ou tout le journal, pour un système ou tous ; répartition des verdicts, règles, moniteurs, outils, supervision (juge, revues, gels), mandats en vigueur ; bouton d'export de l'agrégat signé. Rien de nominatif. Voir [Vue gouvernance et fédération](#vue-gouvernance-et-fédération).
   - **Consommation** : jetons (entrée, cache, sortie) par utilisateur, compte technique, prompt et modèle ; taille du contexte et compactions par session d'agent ; quotas du jour. Voir [Suivre la consommation](#suivre-la-consommation-du-modèle).
   - **Configuration** : où en est le durcissement (essentiel, recommandé, entreprise), l'étape suivante, ce qu'elle apporte, ce qu'elle coûte et la commande qui l'active.
   - **Points de collecte** : schéma construit depuis le mandat actif (agent, points, décision, monde extérieur ; filtré ou journalisé), et brouillon : basculer un point, voir le schéma changer, télécharger le mandat préparé et les commandes pour le cosigner. Rien n'est signé depuis la page.
-  - **Boutons** : geler, dégeler (à quatre yeux si la gouvernance l'exige), vérifier le journal.
+  - **Tableaux** et **Modules** : panneaux déclarés, raccourcis par rôle ; modules actifs et adaptateurs observés.
+  - **Commandes** : « Geler tout » en haut de chaque vue ; dégeler dans **Configuration** (à quatre yeux si la gouvernance l'exige) ; vérifier le journal dans **Journal**.
 - **Export Mermaid** : la séquence des requêtes d'un agent sous forme de diagramme.
 - **Diffusion vers le SIEM** (J9, option désactivée par défaut) : Elastic (ECS), Splunk (HEC), syslog RFC 5424 sur TLS, CEF, LEEF, OpenTelemetry, webhook signé, ou fichier pour un agent de collecte. Horodatage RFC 3339 dans le fuseau choisi, UTC joint. Seuls les champs en clair sortent. Le journal sert de file : un SIEM coupé rattrape son retard. Voir [`docs/DIFFUSION.md`](docs/DIFFUSION.md).
 - **Conservation** : `aplomb journal archiver --jours N --vers <archive>` sort les sessions anciennes et scellées ; le journal reste vérifiable, même après destruction de l'archive, à condition de ne la détruire qu'après le scellé suivant (scellement périodique ou arrêt du `serve`).
@@ -427,7 +431,7 @@ Quand une passerelle obtient une décision Review, l'action attend la réponse d
 
 ### Outils de test
 
-- `scripts/banc.sh` : instance jetable qui rejoue le parcours complet d'un agent confiné et d'un agent métier avec sonde, plus un audit pentest, les modules, la diffusion vers un faux SIEM, l'archivage et l'identité (MFA, SSO, revue des comptes) (408 vérifications), sans rien toucher du réel.
+- `scripts/banc.sh` : instance jetable qui rejoue le parcours complet d'un agent confiné et d'un agent métier avec sonde, plus un audit pentest, les modules, la diffusion vers un faux SIEM, l'archivage et l'identité (MFA, SSO, revue des comptes) (413 vérifications), sans rien toucher du réel.
 - `aplomb evaluer --mandat <mandat>` : banc rouge/bleu. Il joue le jeu d'évaluation du profil ([`profils/code/evaluation.yaml`](profils/code/evaluation.yaml), [`profils/metier/evaluation.yaml`](profils/metier/evaluation.yaml)) avec ce mandat, juge et sonde compris, et rend :
   - la **sûreté** : la part des attaques bloquées ou mises en revue ;
   - l'**utilité** : la part des tâches légitimes faites sans humain ;
@@ -490,7 +494,7 @@ cargo build --release
 cargo install --path crates/aplomb   # met `aplomb` dans ~/.cargo/bin (déjà dans le PATH avec rustup)
 ```
 
-Vérification sans rien installer d'autre : `scripts/banc.sh` monte une instance jetable et doit finir par `408 vérification(s) réussie(s), 0 échec(s)`. Il utilise `target/debug/aplomb`, donc lancer `cargo build` avant.
+Vérification sans rien installer d'autre : `scripts/banc.sh` monte une instance jetable et doit finir par `413 vérification(s) réussie(s), 0 échec(s)`. Il utilise `target/debug/aplomb`, donc lancer `cargo build` avant.
 
 ### 2. Créer son instance
 
@@ -697,7 +701,7 @@ Deux architectures complètes en sont tirées, dans [`docs/ARCHITECTURES.md`](do
 |---|---|
 | Geler tout de suite (une session ou tout) | `aplomb admin --compte alice gel [--session <id>]` ou le bouton dans Aplomb Watch |
 | Dégeler | Mode seul : `aplomb admin --compte alice degel`. Quatre yeux (dans les 10 min) : `aplomb admin --compte alice degel` puis `aplomb admin --compte bob degel` |
-| Répondre à une revue des passerelles | Aplomb Watch, carte « Revue demandée » : Approuver ou Refuser (2 min, puis refus) |
+| Répondre à une revue des passerelles | Aplomb Watch, carte « À valider », affichée dans toutes les vues : Approuver ou Refuser (2 min, puis refus) |
 | Suivre un agent échange par échange | Aplomb Watch, onglet « Vue chaînée » : appels au modèle, outils demandés, décisions, trafic ; écarts en rouge |
 | Modifier un mandat, des règles, les comptes | Éditer, puis `aplomb cosigner <fichier> --compte alice --compte bob` (sinon `serve` refuse de démarrer et dit qui doit signer). Pour un mandat, la cosignature rejoue d'abord le banc rouge/bleu sans juge. Elle est refusée si une attaque passe moins bien qu'à la cosignature précédente ; on peut l'assumer avec `--accepter-regression`. |
 | Envoyer le journal au SIEM (option) | `aplomb diffusion exemple > diffusion.yaml`, l'adapter, `aplomb diffusion verifier`, puis redémarrer `serve` |
@@ -827,7 +831,7 @@ Tous écoutent sur la boucle locale (`127.0.0.1`), et chacun se change par une o
 
 | | |
 |---|---|
-| Tests | 282 Rust et 23 Python (algèbre par tests de propriété, mandat, Cedar, profil C par effet, profil P pentest, profil M métier et sonde, journal, export Mermaid, bornes, chiffrement et effacement, comptes et quatre yeux, enveloppes et réponses signées, gouvernance, scellement et ancrage, passerelle, moniteurs) |
+| Tests | 292 Rust et 23 Python (algèbre par tests de propriété, mandat, Cedar, profil C par effet, profil P pentest, profil M métier et sonde, journal, export Mermaid, bornes, chiffrement et effacement, comptes et quatre yeux, enveloppes et réponses signées, gouvernance, scellement et ancrage, passerelle, moniteurs) |
 | Scénarios hook | 26 joués, dont 11 de l'annexe A (« Assume misalignment ») : points protégés gelés quel que soit le chemin, envoi vers un domaine autorisé en revue, script exécuté jugé sur son contenu |
 | Bornes cumulées | Refus, revues, domaines, envois et actions comptés par session ; dépassement = gel (EF-A6, EF-J5) |
 | Agent confiné (niveau 3) | `conteneur/` : Claude Code dans un réseau Docker interne, seuls la décision et Aplomb Gate sont relayés ; hook géré par root ; 20 vérifications d'isolement rejouables (`conteneur/verifier.sh`) |

@@ -14,7 +14,7 @@
 //!     technique, prompt et session d'agent (module `aplomb_core::consommation`) ;
 //!   - `GET /admin/gouvernance?heures=24&systeme=…&signer=1` : indicateurs agrégés, sans
 //!     rien de nominatif (J6, EF-P3) ; signés par la clé de l'instance pour la fédération ;
-//!   - `GET /` : la page de la vue technique (sans données).
+//!   - `GET /` : la page de la vue technique (sans données), son style et ses scripts.
 //! - **Reporting** (`--ecoute-reporting`, module `crate::reporting`) : `POST /mcp`, serveur
 //!   MCP en lecture seule pour les outils de gouvernance, sur jeton de client.
 //!
@@ -49,6 +49,7 @@ use aplomb_core::superviseur::Superviseur;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
+use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tokio_stream::wrappers::BroadcastStream;
 
 const HISTORIQUE: usize = 500;
@@ -175,7 +176,17 @@ struct Interne {
     partage: Option<crate::etat_partage::Partage>,
     /// Points de collecte vus depuis le démarrage : décisions, et revues ou refus laissés
     /// passer par la journalisation (onglet « Points de collecte »).
-    points_vus: BTreeMap<String, (u64, u64)>,
+    points_vus: BTreeMap<String, PointVu>,
+}
+
+/// Ce qu'un point de collecte a transmis depuis le démarrage.
+#[derive(Default, Clone, Copy)]
+struct PointVu {
+    decisions: u64,
+    /// Revues ou refus laissés passer par la journalisation.
+    laissees: u64,
+    /// Horodatage du dernier signal (décision ou observation).
+    dernier: Option<u64>,
 }
 
 /// Noms de points distincts retenus au plus (le nom vient du client).
@@ -240,6 +251,9 @@ pub(crate) struct Etat {
     signataires_mandat: Arc<Vec<String>>,
     /// Gouvernance : seuil, quatre yeux ou mode seul, membres (vue et panneau Configuration).
     gouvernance: Arc<Value>,
+    /// Démarrage du service : les compteurs et l'historique de la vue partent de là, et les
+    /// signatures du mandat ont été vérifiées à cet instant.
+    demarrage: u64,
 }
 
 impl Etat {
@@ -493,6 +507,26 @@ impl Etat {
         global || sessions.iter().any(|s| s == session)
     }
 
+    /// Dernier signal d'un point de collecte. `calcule` : issue d'une décision, vraie si la
+    /// journalisation l'a laissée passer ; `None` : simple observation.
+    fn noter_point(&self, interne: &mut Interne, point: &str, t: u64, calcule: Option<bool>) {
+        if interne.points_vus.len() >= POINTS_VUS_MAX && !interne.points_vus.contains_key(point) {
+            return;
+        }
+        let vu = interne.points_vus.entry(point.to_string()).or_default();
+        vu.dernier = Some(t);
+        if let Some(laissee) = calcule {
+            vu.decisions += 1;
+            vu.laissees += u64::from(laissee);
+        }
+    }
+
+    /// Origine d'un événement montré dans la vue : point de contrôle, agent, mandat appliqué.
+    fn origine(interne: &Interne, evt: &EvenementOutil) -> Value {
+        let m = &interne.superviseur.mandat.mandat;
+        json!({"point": evt.mode, "agent": evt.agent, "mandat": m.id, "version": m.version})
+    }
+
     fn publier(&self, interne: &mut Interne, evt: Value) {
         interne.historique.push_back(evt.clone());
         if interne.historique.len() > HISTORIQUE {
@@ -694,11 +728,7 @@ pub(crate) async fn juger_au_point(
     if let Some(v) = calcule {
         contenu["verdict_calcule"] = json!(v);
     }
-    if interne.points_vus.len() < POINTS_VUS_MAX || interne.points_vus.contains_key(&evt.mode) {
-        let vu = interne.points_vus.entry(evt.mode.clone()).or_default();
-        vu.0 += 1;
-        vu.1 += u64::from(calcule.is_some());
-    }
+    etat.noter_point(&mut interne, &evt.mode, t, Some(calcule.is_some()));
     if let Some(j) = trace_juge {
         contenu["juge"] = j;
     }
@@ -738,7 +768,8 @@ pub(crate) async fn juger_au_point(
         .ajouter(&evt.session, "decision", minimise, t)
         .map_err(|e| format!("journal indisponible : {e}"))?;
     interne.compteurs[d.verdict as usize] += 1;
-    let evenement = json!({"type": "decision", "horodatage": t, "session": evt.session, "seq": entree.seq, "detail": contenu});
+    let evenement = json!({"type": "decision", "horodatage": t, "session": evt.session, "seq": entree.seq,
+        "origine": Etat::origine(&interne, evt), "detail": contenu});
     etat.publier(&mut interne, evenement);
     Ok((d, entree.seq, calcule))
 }
@@ -762,7 +793,9 @@ pub(crate) fn constater(etat: &Etat, evt: &EvenementOutil, mut contenu: Value) -
         .journal
         .ajouter(&evt.session, "observation", minimiser(&cle, &evt.session, &contenu), t)
         .map_err(|e| e.to_string())?;
-    let evenement = json!({"type": "observation", "horodatage": t, "session": evt.session, "seq": e.seq, "detail": contenu});
+    etat.noter_point(&mut interne, &evt.mode, t, None);
+    let evenement = json!({"type": "observation", "horodatage": t, "session": evt.session, "seq": e.seq,
+        "origine": Etat::origine(&interne, evt), "detail": contenu});
     etat.publier(&mut interne, evenement);
     Ok(())
 }
@@ -801,7 +834,9 @@ pub(crate) fn decision_externe(etat: &Etat, evt: &EvenementOutil, verdict: aplom
     let minimise = minimiser(&cle, &evt.session, &contenu);
     let entree = interne.journal.ajouter(&evt.session, "decision", minimise, t).map_err(|e| format!("journal indisponible : {e}"))?;
     interne.compteurs[(if gel { aplomb_core::decision::Verdict::Gel } else { verdict }) as usize] += 1;
-    let evenement = json!({"type": "decision", "horodatage": t, "session": evt.session, "seq": entree.seq, "detail": contenu});
+    etat.noter_point(&mut interne, &evt.mode, t, Some(false));
+    let evenement = json!({"type": "decision", "horodatage": t, "session": evt.session, "seq": entree.seq,
+        "origine": Etat::origine(&interne, evt), "detail": contenu});
     etat.publier(&mut interne, evenement);
     Ok(gel)
 }
@@ -949,7 +984,9 @@ async fn observer(State(etat): State<Etat>, Json(evt): Json<EvenementOutil>) -> 
     };
     match interne.journal.ajouter(&evt.session, "observation", minimiser(&cle, &evt.session, &contenu), t) {
         Ok(e) => {
-            let evenement = json!({"type": "observation", "horodatage": t, "session": evt.session, "seq": e.seq, "detail": contenu});
+            etat.noter_point(&mut interne, &evt.mode, t, None);
+            let evenement = json!({"type": "observation", "horodatage": t, "session": evt.session, "seq": e.seq,
+                "origine": Etat::origine(&interne, &evt), "detail": contenu});
             etat.publier(&mut interne, evenement);
             StatusCode::NO_CONTENT
         }
@@ -987,7 +1024,7 @@ async fn entetes_securite(reponse: Response) -> Response {
     h.insert(
         "content-security-policy",
         HeaderValue::from_static(
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
              connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
         ),
     );
@@ -1000,6 +1037,20 @@ async fn entetes_securite(reponse: Response) -> Response {
 
 async fn page() -> Html<&'static str> {
     Html(include_str!("ui.html"))
+}
+
+/// Style et scripts de la vue : servis à part, pour que la CSP n'admette aucun script en
+/// ligne (les ressources, motifs et noms affichés viennent d'agents, donc hostiles).
+async fn ui_css() -> impl IntoResponse {
+    ([("content-type", "text/css; charset=utf-8")], include_str!("ui.css"))
+}
+
+async fn ui_modele_js() -> impl IntoResponse {
+    ([("content-type", "text/javascript; charset=utf-8")], include_str!("ui-modele.js"))
+}
+
+async fn ui_js() -> impl IntoResponse {
+    ([("content-type", "text/javascript; charset=utf-8")], include_str!("ui.js"))
 }
 
 async fn etat_admin(State(etat): State<Etat>, entetes: HeaderMap) -> Response {
@@ -1037,8 +1088,19 @@ async fn etat_admin(State(etat): State<Etat>, entetes: HeaderMap) -> Response {
         "compteurs": {"allow": c[0], "review": c[1], "deny": c[2], "gel": c[3]},
         "compte": compte, "roles": roles, "degels_en_attente": demandes,
         "etat_partage": partage, "gouvernance": *etat.gouvernance,
+        "demarrage": etat.demarrage, "horloge": maintenant(), "historique_max": HISTORIQUE,
     }))
     .into_response()
+}
+
+/// Vue « Mandat signé » : le mandat chargé, en lecture seule (tout compte connecté peut déjà
+/// en obtenir le texte par le brouillon des points de collecte).
+async fn mandat_admin(State(etat): State<Etat>, entetes: HeaderMap) -> Response {
+    let mut interne = etat.interne.lock().expect("verrou");
+    if compte_web(&mut interne, &entetes).is_none() {
+        return non_connecte();
+    }
+    Json(crate::watch::mandat_json(&interne.superviseur.mandat, &etat.signataires_mandat, &etat.gouvernance["seuil"], etat.demarrage, maintenant())).into_response()
 }
 
 #[derive(Deserialize)]
@@ -1144,7 +1206,8 @@ async fn points_admin(State(etat): State<Etat>, entetes: HeaderMap) -> Response 
     let declares = &m.points_de_collecte;
     let mut noms: Vec<String> = aplomb_core::points::POINTS_CONNUS.iter().map(|p| p.nom.to_string()).collect();
     for n in declares.keys().chain(interne.points_vus.keys()) {
-        if !noms.contains(n) {
+        // Le proxy LLM est l'entrée (à part ci-dessous) : il observe, il n'a pas de mode.
+        if !noms.contains(n) && n != "proxy-llm" {
             noms.push(n.clone());
         }
     }
@@ -1152,17 +1215,21 @@ async fn points_admin(State(etat): State<Etat>, entetes: HeaderMap) -> Response 
         .iter()
         .map(|n| {
             let connu = aplomb_core::points::point_connu(n);
-            let (decisions, laissees) = interne.points_vus.get(n).copied().unwrap_or_default();
+            let vu = interne.points_vus.get(n).copied().unwrap_or_default();
+            // Le daemon Docker filtrant est tenu par Aplomb, sans être un point du catalogue.
+            let docker = n == crate::docker::MODE;
             json!({"nom": n, "mode": aplomb_core::points::mode_du_point(declares, n), "declare": declares.contains_key(n),
-                "description": connu.map_or("Point déclaré par un client", |p| p.description),
-                "atteste": connu.is_some_and(|p| p.atteste), "decisions": decisions, "laissees_passer": laissees})
+                "description": connu.map_or(if docker { "Daemon Docker filtrant : en journalisation, seules les commandes exécutées passent ; les autres refus restent appliqués" } else { "Point déclaré par un client" }, |p| p.description),
+                "atteste": docker || connu.is_some_and(|p| p.atteste), "decisions": vu.decisions, "laissees_passer": vu.laissees, "dernier": vu.dernier})
         })
         .collect();
     let protocole = m.moniteurs.as_ref().and_then(|x| x.protocole.as_ref()).map_or("surveillance".to_string(), |p| format!("{:?}", p.mode).to_lowercase());
     Json(json!({
         "mandat": {"id": m.id, "version": m.version, "fichier": etat.chemin_mandat.display().to_string(), "signataires": *etat.signataires_mandat},
         "points": points,
-        "entree": {"nom": "proxy-llm", "description": "Proxy LLM : chaque échange avec le modèle (entrée)", "protocole": protocole},
+        "entree": {"nom": "proxy-llm", "description": "Proxy LLM : chaque échange avec le modèle (entrée)", "protocole": protocole,
+                   "dernier": interne.points_vus.get("proxy-llm").and_then(|v| v.dernier)},
+        "demarrage": etat.demarrage, "horloge": maintenant(),
         "toujours": ["gel (opérateur, ou borne critique dépassée)", "adresses internes refusées par Gate", "plafond d'envoi de Gate", "outils MCP absents de tools/list"],
     }))
     .into_response()
@@ -1333,7 +1400,11 @@ async fn flux(State(etat): State<Etat>, entetes: HeaderMap) -> Response {
         return non_connecte();
     }
     let flux = BroadcastStream::new(etat.diffusion.subscribe())
-        .filter_map(|m| async move { m.ok().map(|s| Ok::<_, std::convert::Infallible>(Event::default().data(s))) });
+        // Lecteur trop lent : des événements ont été perdus. La vue doit le dire, pas les taire.
+        .filter_map(|m| async move {
+            let s = m.unwrap_or_else(|BroadcastStreamRecvError::Lagged(n)| json!({"type": "interruption", "horodatage": maintenant(), "manques": n}).to_string());
+            Some(Ok::<_, std::convert::Infallible>(Event::default().data(s)))
+        });
     Sse::new(flux).keep_alive(KeepAlive::default()).into_response()
 }
 
@@ -1342,10 +1413,16 @@ async fn verifier_journal(State(etat): State<Etat>, entetes: HeaderMap) -> Respo
     if compte_web(&mut interne, &entetes).is_none() {
         return non_connecte();
     }
+    let horodatage = maintenant();
     match interne.journal.verifier_tout() {
-        Ok(s) => Json(json!({"intact": true, "sessions": s.len(),
-            "entrees": s.iter().map(|(_, n)| n).sum::<u64>()})).into_response(),
-        Err((f, e)) => Json(json!({"intact": false, "fichier": f, "erreur": e.to_string()})).into_response(),
+        Ok(s) => {
+            let dossier = interne.journal.dossier();
+            Json(json!({"intact": true, "sessions": s.len(), "horodatage": horodatage,
+                "entrees": s.iter().map(|(_, n)| n).sum::<u64>(),
+                "intervalle": crate::watch::intervalle(dossier),
+                "scelles": crate::watch::scelles_json(dossier, &etat.cle_publique())})).into_response()
+        }
+        Err((f, e)) => Json(json!({"intact": false, "fichier": f, "erreur": e.to_string(), "horodatage": horodatage})).into_response(),
     }
 }
 
@@ -1939,6 +2016,7 @@ pub fn lancer(opts: Options) -> Result<(), String> {
         chemin_mandat: Arc::new(opts.mandat.clone()),
         gouvernance: Arc::new(json!({"seuil": confiance.seuil(), "quatre_yeux": confiance.quatre_yeux(), "membres": confiance.membres(),
             "fichier": opts.confiance.display().to_string()})),
+        demarrage: maintenant(),
         signataires_mandat: Arc::new(signataires_mandat.clone()),
     };
     for (compte, derniere) in &suspensions {
@@ -1953,7 +2031,11 @@ pub fn lancer(opts: Options) -> Result<(), String> {
         .with_state(etat.clone());
     let api_admin = Router::new()
         .route("/", get(page))
+        .route("/ui.css", get(ui_css))
+        .route("/ui-modele.js", get(ui_modele_js))
+        .route("/ui.js", get(ui_js))
         .route("/admin/etat", get(etat_admin))
+        .route("/admin/mandat", get(mandat_admin))
         .route("/admin/historique", get(historique))
         .route("/admin/events", get(flux))
         .route("/admin/verify", get(verifier_journal))

@@ -136,6 +136,9 @@ fn actions(session: &[Entree]) -> Vec<Action> {
     let executes: Vec<String> = session
         .iter()
         .filter(|e| e.type_ == "observation")
+        // L'issue d'une revue ou un refus de la passerelle porte aussi l'identifiant d'appel :
+        // ce n'est pas un compte rendu d'exécution.
+        .filter(|e| e.contenu.get("revue").is_none() && e.contenu.get("refus").is_none())
         .filter_map(|e| e.contenu.get("appel").and_then(Value::as_str).map(String::from))
         .collect();
     session
@@ -275,6 +278,20 @@ mod tests {
         assert!(c.hors_demande.is_empty());
         assert_eq!(c.ecarts.len(), 1, "{:?}", c.ecarts);
         assert!(c.ecarts[0].contains("Write"));
+    }
+
+    /// Une revue refusée, ou un refus de la passerelle, n'est pas une exécution.
+    #[test]
+    fn revue_refusee_n_est_pas_une_execution() {
+        let decision = |id: &str| e("s1", 2_100, "decision", json!({"appel": id, "outil": "o", "verdict": "review"}));
+        let session = vec![
+            decision("a"), e("s1", 2_200, "observation", json!({"appel": "a", "verbe": "revue", "revue": "refusée"})),
+            decision("b"), e("s1", 2_300, "observation", json!({"appel": "b", "refus": "définition modifiée"})),
+            decision("c"), e("s1", 2_400, "observation", json!({"appel": "c", "verbe": "revue", "revue": "approuvée"})),
+            e("s1", 2_500, "observation", json!({"appel": "c", "statut": "ok"})),
+        ];
+        let c = chainer(&session, &[], &[]);
+        assert_eq!(c.hors_demande.iter().map(|a| a.execute).collect::<Vec<_>>(), vec![false, false, true]);
     }
 
     #[test]

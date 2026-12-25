@@ -51,6 +51,7 @@ mod reporting;
 mod serveur;
 mod sonde;
 mod vue_gouvernance;
+mod watch;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

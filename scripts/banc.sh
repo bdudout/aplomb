@@ -198,6 +198,19 @@ verifier "revue refusée : outil non transmis" 'grep -q "revue refusée par alic
 CORPS_REVUE='{"id":1,"approuver":true}'
 verifier "réponse sans en-tête anti-CSRF refusée" \
   '[ "$(curl -s -o /dev/null -w %{http_code} -b biscuits -X POST "$ADMIN/admin/revue" -H content-type:application/json -d "$CORPS_REVUE")" = 403 ]'
+
+echo "--- Interface Aplomb Watch"
+verifier "interface servie : page, styles, logique, script" \
+  '(for f in "" ui.css ui-modele.js ui.js; do curl -sf -o /dev/null "$ADMIN/$f" || exit 1; done)'
+verifier "aucun script en ligne permis par la CSP" \
+  'curl -s -D - -o /dev/null "$ADMIN/" | tr -d "\r" | grep -i "^content-security-policy" | grep "script-src .self." | grep -vq "script-src[^;]*unsafe-inline"'
+verifier "fiche du mandat refusée sans session" '[ "$(curl -s -o /dev/null -w %{http_code} "$ADMIN/admin/mandat")" = 401 ]'
+curl -s -b biscuits "$ADMIN/admin/mandat" > fiche-mandat.json
+verifier "fiche du mandat : signataires, seuil, bornes" \
+  'python3 -c "import json; m=json.load(open(\"fiche-mandat.json\")); assert m[\"signature\"][\"signataires\"] and m[\"signature\"][\"seuil\"]>=1 and m[\"bornes\"][\"refus\"]>0 and len(m[\"empreinte\"])==64"'
+curl -s -b biscuits "$ADMIN/admin/verify" > verify-vue.json
+verifier "contrôle du journal daté, avec intervalle et état des scellés" \
+  'python3 -c "import json; v=json.load(open(\"verify-vue.json\")); assert v[\"intact\"] and v[\"horodatage\"]>=v[\"intervalle\"][\"fin\"]>=v[\"intervalle\"][\"debut\"] and v[\"scelles\"][\"etat\"] in (\"conforme\",\"absent\")"'
 verifier "issue de la revue au journal" 'grep -q "\"action\":\"revue\"" journal/_administration-*.jsonl'
 verifier "serveur absent du mandat : 404" \
   '[ "$(curl -s -o /dev/null -w %{http_code} -X POST http://127.0.0.1:${P}05/mcp/autre -H content-type:application/json -d "$INIT")" = 404 ]'

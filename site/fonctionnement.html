@@ -141,9 +141,11 @@ bornes: {refus: 5, revues: 20, domaines: 10, envois: 3, actions: 2000}</code></p
   <div class="prose">
     <p>Une interface sur la boucle locale (<code>127.0.0.1:7701</code>), réservée aux humains et jamais joignable par l'agent. On s'y connecte par un lien à usage unique.</p>
     <ul>
-      <li><b>Flux en direct</b> des décisions, avec les compteurs de la session.</li>
+      <li><b>Vue d'ensemble</b> et <b>Mandat signé</b> : ce qui est permis, l'état courant et ce qui reste à confirmer.</li>
+      <li><b>Flux en direct</b> des décisions, avec les compteurs et la fiche d'audit de chacune.</li>
       <li><b>File de revue</b> : approuver ou refuser une action en attente.</li>
-      <li><b>Vue chaînée</b> : chaque échange avec le modèle, les outils demandés et les actions réellement exécutées, avec les écarts en rouge.</li>
+      <li><b>Vue chaînée</b> : chaque échange avec le modèle, les outils demandés et les actions reliées, avec les écarts.</li>
+      <li><b>Journal</b> : présence, intégrité et couverture, séparées.</li>
       <li><b>Consommation</b> : jetons par utilisateur, compte technique, prompt et modèle ; contexte et compactions.</li>
       <li><b>Gouvernance</b> : indicateurs agrégés, sans rien de nominatif.</li>
       <li><b>Boutons</b> : geler, dégeler à quatre yeux, vérifier le journal.</li>
