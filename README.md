@@ -23,9 +23,9 @@ dans ce que l'humain a autorisé.
 
 <table>
 <tr>
-<td align="center" width="33%"><img src="docs/img/controle.png" alt="Contrôle avant l'action" width="140"><br><b>Contrôle avant l'action</b><br>Autoriser, demander une validation humaine, refuser ou geler. Avant que ça s'exécute, jamais après.</td>
-<td align="center" width="33%"><img src="docs/img/journal.png" alt="Journal scellé" width="140"><br><b>Journal scellé</b><br>Chaque décision et sa raison, scellées en chaîne et signées. Prêt pour l'auditeur.</td>
-<td align="center" width="33%"><img src="docs/img/compatibilite.png" alt="Intégration sans modification du framework" width="140"><br><b>Intégration sans modification du framework</b><br>Selon le branchement disponible : PentAGI, Strix, Claude Code, Codex, Cursor ou OpenCode.</td>
+<td align="center" width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/controle-sombre.svg"><img src="docs/img/controle.svg" alt="Contrôle avant l'action" width="140"></picture><br><b>Contrôle avant l'action</b><br>Autoriser, demander une validation humaine, refuser ou geler. Avant que ça s'exécute, jamais après.</td>
+<td align="center" width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/journal-sombre.svg"><img src="docs/img/journal.svg" alt="Journal scellé" width="140"></picture><br><b>Journal scellé</b><br>Chaque décision et sa raison, scellées en chaîne et signées. Prêt pour l'auditeur.</td>
+<td align="center" width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/compatibilite-sombre.svg"><img src="docs/img/compatibilite.svg" alt="Intégration sans modification du framework" width="140"></picture><br><b>Intégration sans modification du framework</b><br>Selon le branchement disponible : PentAGI, Strix, Claude Code, Codex, Cursor ou OpenCode.</td>
 </tr>
 </table>
 
