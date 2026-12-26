@@ -91,4 +91,3 @@ Défaut corrigé : dans la vue chaînée, une validation refusée ou expirée é
 
 Autres limites : les signatures du mandat sont vérifiées au démarrage, pas en continu ; l'ancrage hors
 ligne se contrôle avec `aplomb verify` ; après un redémarrage du service, il faut se reconnecter.
-La capture `docs/img/watch-flux.png` du README montre encore l'ancienne interface.

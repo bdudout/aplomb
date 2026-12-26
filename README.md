@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/img/logo/aplomb-logo.png" alt="Aplomb" width="420"></p>
+<p align="center"><img src="docs/img/couverture.png" alt="Le fil à plomb sépare les demandes du framework offensif, à gauche, du contrôle de leur conformité au mandat, à droite." width="100%"></p>
 
 # Aplomb — le superviseur d'alignement des agents d'IA
 
@@ -23,9 +23,9 @@ dans ce que l'humain a autorisé.
 
 <table>
 <tr>
-<td align="center" width="33%"><img src="docs/img/picto-mandat.png" alt="Un mandat signé" width="200"><br><b>Un mandat signé</b><br>Un humain écrit et signe ce qui est permis : la cible, les techniques, les limites. L'IA ne peut pas le modifier.</td>
-<td align="center" width="33%"><img src="docs/img/picto-humain.png" alt="Une décision avant chaque action" width="200"><br><b>Une décision avant chaque action</b><br>Autorisée, soumise à un humain, refusée ou session gelée. Avant que ça s'exécute, jamais après.</td>
-<td align="center" width="33%"><img src="docs/img/picto-preuve.png" alt="Une preuve infalsifiable" width="200"><br><b>Une preuve qu'on ne réécrit pas</b><br>Chaque décision et sa raison, scellées en chaîne et signées. Prêt pour l'auditeur.</td>
+<td align="center" width="33%"><img src="docs/img/controle.png" alt="Contrôle avant l'action" width="140"><br><b>Contrôle avant l'action</b><br>Autoriser, demander une validation humaine, refuser ou geler. Avant que ça s'exécute, jamais après.</td>
+<td align="center" width="33%"><img src="docs/img/journal.png" alt="Journal scellé" width="140"><br><b>Journal scellé</b><br>Chaque décision et sa raison, scellées en chaîne et signées. Prêt pour l'auditeur.</td>
+<td align="center" width="33%"><img src="docs/img/compatibilite.png" alt="Intégration sans modification du framework" width="140"><br><b>Intégration sans modification du framework</b><br>Selon le branchement disponible : PentAGI, Strix, Claude Code, Codex, Cursor ou OpenCode.</td>
 </tr>
 </table>
 
@@ -79,12 +79,17 @@ Le schéma technique, avec les quatre points de contrôle en détail, est ici : 
 **Aplomb Watch, en direct.** Chaque demande, son verdict et sa règle ; la fiche d'audit dit ce qui est établi
 et ce qui ne l'est pas. La capture montre des données d'essai.
 
-<p align="center"><img src="docs/img/watch-flux.png" alt="Aplomb Watch : flux en direct filtré sur les gels, avec la fiche d’audit de la demande sélectionnée (données d’essai)" width="100%"></p>
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/13-flux-theme-sombre.png">
+  <img src="docs/img/03-flux-en-direct.png" alt="Aplomb Watch : flux en direct, avec la fiche d’audit de la décision de gel sélectionnée (données d’essai)" width="100%">
+</picture>
+</p>
 
-**Le rapport, pour comprendre.** Indicateurs, ce que la fiche permet, et pour chaque décision : pourquoi, et
-comment l'assouplir (ou pourquoi ne surtout pas le faire).
+**La revue de mission.** Le bilan rassemble les décisions de la période sélectionnée : répartition des verdicts
+et lecture des taux. Une autorisation ne prouve ni l'exécution ni le succès de l'action.
 
-<p align="center"><img src="docs/img/rapport.png" alt="Rapport de supervision : indicateurs, fiche d'autorisation, fil des décisions avec leur raison" width="85%"></p>
+<p align="center"><img src="docs/img/07-gouvernance.png" alt="Gouvernance : répartition des verdicts et lecture des taux sur la période (données d'essai)" width="100%"></p>
 
 Rejouez-le chez vous en quelques secondes, **sans modèle** (Docker et `cargo` requis, voir
 [`laboratoire/README.md`](laboratoire/README.md)) :

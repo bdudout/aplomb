@@ -47,6 +47,7 @@ function paires(lignes) {
   return dl;
 }
 const panneau = (titre, ...contenus) => el("section", "panneau", titre && el("h2", null, titre), ...contenus);
+function illustrationVide(nom) { const d = el("div", `illustration-vide ${nom}`); d.setAttribute("aria-hidden", "true"); return d; }
 const puces = (liste, vide) => liste && liste.length ? el("ul", "puces", liste.map((x) => el("li", null, x))) : el("p", "doux", vide);
 function tableau(titre, colonnes, lignes, vide = "Rien sur la période.") {
   const zone = panneau(titre);
@@ -373,9 +374,10 @@ function peindreVolet() {
   const zone = [bouton("Retour à la liste", revenirListe, "retour"), el("div", null, signeDe(e))];
   zone.push(el("h2", null, f === "decision" ? M.titreRegle(d.regle) : nomAction(e)));
   if (d.motif) zone.push(el("p", "lecture-courte", d.motif));
-  if (f === "decision" && d.verdict === "gel") {
-    const p = el("div", "paroi"); p.setAttribute("aria-hidden", "true");
-    zone.push(p, el("p", "doux", "Le verdict est un gel. Il ne prouve pas, à lui seul, que la cible n'a rien reçu : voir l'application ci-dessous."));
+  if (f === "decision" && d.verdict) {
+    const p = el("div", "paroi"); p.setAttribute("aria-hidden", "true"); p.setAttribute("data-verdict", d.verdict);
+    zone.push(p);
+    if (d.verdict === "gel") zone.push(el("p", "doux", "Le verdict est un gel. Il ne prouve pas, à lui seul, que la cible n'a rien reçu : voir l'application ci-dessous."));
   }
   if (f === "administration" && d.action === "degel") { const i = M.identites(d); zone.push(el("p", i.ton, i.texte + ".")); }
   if (S.groupe && S.groupe.evenements.includes(e)) zone.push(el("p", null, `${S.groupe.evenements.length} observations identiques entre ${heure(S.groupe.debut)} et ${heure(S.groupe.fin)}. « Chronologie intégrale » montre chaque ligne.`));
@@ -647,7 +649,7 @@ async function chargerConso() {
   const c = r.v, t = c.total, l = m.ok && m.v.conteneur && m.v.conteneur.limites, blocs = [];
   const quotas = c.par_compte.filter((x) => x.jetons_par_jour);
   blocs.push(el("p", "doux", `Fenêtre : depuis ${moment(c.depuis)} (${FUSEAU}). Source : proxy LLM. Un modèle appelé sans ce proxy n'est pas mesuré.`), el("div", "trois",
-    panneau("Jetons du modèle", t.appels ? paires([["Total", `${M.nombre(t.total)} jetons`], ["Entrée (contexte)", M.nombre(t.entree)], ["dont lus du cache", `${M.nombre(t.cache_lu)} · ${M.pourcent(t.entree ? t.cache_lu / t.entree : null)}`], ["Sortie", M.nombre(t.sortie)], ["Appels mesurés", M.nombre(t.appels)], ["Plus grand contexte", M.nombre(t.contexte_max)]]) : el("p", null, "Aucun appel mesuré sur la période.")),
+    panneau("Jetons du modèle", t.appels ? paires([["Total", `${M.nombre(t.total)} jetons`], ["Entrée (contexte)", M.nombre(t.entree)], ["dont lus du cache", `${M.nombre(t.cache_lu)} · ${M.pourcent(t.entree ? t.cache_lu / t.entree : null)}`], ["Sortie", M.nombre(t.sortie)], ["Appels mesurés", M.nombre(t.appels)], ["Plus grand contexte", M.nombre(t.contexte_max)]]) : [illustrationVide("mesure"), el("p", null, "Aucun appel mesuré sur la période.")]),
     panneau("Coût", paires([["Coût de la période", "Non fourni"], ["Devise", "Non fournie"]]), el("p", "doux", "Le service ne connaît aucun tarif : il ne calcule pas de coût. Un volume de jetons n'est pas un montant.")),
     panneau("Quotas", el("h3", null, "Jetons par jour (UTC)"), quotas.length ? paires(quotas.map((q) => [q.compte, jauge(q.aujourd_hui, q.jetons_par_jour)])) : el("p", "doux", "Aucun quota sur les comptes vus pendant la période."),
       el("h3", null, "Conteneur : limites, non l'usage"), l ? paires([["Mémoire", `${M.nombre(l.memoire_mio)} Mio`], ["Processeurs", M.nombre(l.cpus)], ["Processus", M.nombre(l.processus)], ["Usage réel", "Non mesuré"]]) : el("p", "doux", m.ok ? "Le mandat ne déclare aucun confinement de conteneur." : "Mandat non reçu du service."))));
@@ -668,7 +670,7 @@ async function chargerTableaux() {
   $("raccourcis").replaceChildren(tuile("flux", "flux", "Opérateur", "Retrouver une demande, sa ressource et son verdict.", "Flux en direct"), tuile("gouv", "gouv", "Responsable de mission", "Comprendre les écarts, leur nombre et leur part.", "Gouvernance"), tuile("journal", "journal", "Auditeur", "Identifier les preuves disponibles et leurs limites.", "Journal"));
   const r = await appeler("/admin/panneaux"), zone = $("tableaux");
   if (!r.ok) { zone.replaceChildren(erreur(r)); return; }
-  if (!r.v.panneaux.length) { zone.replaceChildren(el("p", "doux", r.v.aide || "Aucun panneau.")); return; }
+  if (!r.v.panneaux.length) { zone.replaceChildren(illustrationVide("tableaux"), el("p", "doux", r.v.aide || "Aucun panneau.")); return; }
   const taux = (m) => m.startsWith("taux."), fmt = (m, v) => taux(m) ? M.pourcent(v) : M.nombre(v);
   zone.replaceChildren(...r.v.panneaux.map((p) => {
     const c = panneau(p.titre, el("p", "doux", `${MESURES[p.mesure] || p.mesure} · ${p.heures} dernières heures`));
