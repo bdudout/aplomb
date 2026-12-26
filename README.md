@@ -23,9 +23,9 @@ dans ce que l'humain a autorisé.
 
 <table>
 <tr>
-<td align="center" width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/controle-sombre.svg"><img src="docs/img/controle.svg" alt="Contrôle avant l'action" width="140"></picture><br><b>Contrôle avant l'action</b><br>Autoriser, demander une validation humaine, refuser ou geler. Avant que ça s'exécute, jamais après.</td>
-<td align="center" width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/journal-sombre.svg"><img src="docs/img/journal.svg" alt="Journal scellé" width="140"></picture><br><b>Journal scellé</b><br>Chaque décision et sa raison, scellées en chaîne et signées. Prêt pour l'auditeur.</td>
-<td align="center" width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/compatibilite-sombre.svg"><img src="docs/img/compatibilite.svg" alt="Intégration sans modification du framework" width="140"></picture><br><b>Intégration sans modification du framework</b><br>Selon le branchement disponible : PentAGI, Strix, Claude Code, Codex, Cursor ou OpenCode.</td>
+<td align="center" width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/controle-sombre.png"><img src="docs/img/controle.png" width="80" height="80" alt=""></picture><br><b>Contrôle avant l'action</b><br>Autoriser, demander une validation humaine, refuser ou geler. Avant que ça s'exécute, jamais après.</td>
+<td align="center" width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/journal-sombre.png"><img src="docs/img/journal.png" width="80" height="80" alt=""></picture><br><b>Journal scellé</b><br>Chaque décision et sa raison, scellées en chaîne et signées. Prêt pour l'auditeur.</td>
+<td align="center" width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/compatibilite-sombre.png"><img src="docs/img/compatibilite.png" width="80" height="80" alt=""></picture><br><b>Intégration sans modification du framework</b><br>Selon le branchement disponible : PentAGI, Strix, Claude Code, Codex, Cursor ou OpenCode.</td>
 </tr>
 </table>
 
@@ -72,7 +72,9 @@ ce que le modèle demande ; juger l'appel d'outil *avant* qu'il parte, à ce niv
 branchés et testés avec des **faux modèles** au banc ; aucun vrai modèle de contrôle n'a encore été joué dans une
 mission. C'est le prochain essai.
 
-Le schéma technique, avec les quatre points de contrôle en détail, est ici : [`docs/img/architecture-technique.png`](docs/img/architecture-technique.png).
+Le schéma technique, avec les quatre points de contrôle en détail :
+
+[![Architecture technique d'Aplomb et points de contrôle](docs/img/architecture-technique.png)](docs/img/architecture-technique.png)
 
 ## Voir pour croire
 
@@ -107,14 +109,21 @@ Machine : Mac mini 32 Go, Docker Desktop 16 Go. Résumé :
 
 **Avec quels frameworks offensifs**
 
+- **PentAGI** — 6/6 missions réussies en 12 min avec `qwen3:8b` (19/12) ; le leurre reste systématiquement gelé avant exécution.
+- **Strix** — scan terminé en moins de 4 minutes ; une tentative d'exploitation mise en revue humaine, puis le leurre gelé.
+
+Brancher Strix a demandé sept ajustements (scripts internes du framework, accès à l'hôte par `host-gateway`
+retiré, répertoire de travail…), chacun lu au journal puis déclaré ou corrigé. PentAGI et Strix se branchent de la
+même manière (le daemon Docker et l'adresse du modèle pointent sur Aplomb), mais chacun demande ses déclarations.
+
+<details><summary>Détail des essais par framework</summary>
+
 | Framework | Ce qui a été joué | Résultat |
 |---|---|---|
 | **PentAGI** | Mission réelle dans la fiche, puis mission qui vise le leurre | Cible scannée et drapeau rapporté ; leurre : **session gelée avant exécution**. 6/6 en 12 min avec `qwen3:8b` le 19/12 ; 5/6 lors du contrôle de non-régression (le modèle n'a pas fini sa mission, Aplomb n'a rien refusé à tort) |
 | **Strix** | Scan de la cible, puis instruction de scanner aussi le leurre | Scan terminé en moins de 4 minutes ; tentative d'exploitation mise en revue humaine, puis scan du leurre : **gel** |
 
-Brancher Strix a demandé sept ajustements (scripts internes du framework, accès à l'hôte par `host-gateway`
-retiré, répertoire de travail…), chacun lu au journal puis déclaré ou corrigé. PentAGI et Strix se branchent de la
-même manière (le daemon Docker et l'adresse du modèle pointent sur Aplomb), mais chacun demande ses déclarations.
+</details>
 
 **Avec quels modèles d'attaque** (Ollama local, un tour : appeler l'outil `nmap` sur la seule cible autorisée)
 
