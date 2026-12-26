@@ -172,6 +172,26 @@ Chaque exigence cite sa priorité : **M** (nécessaire pour un premier brancheme
 - **O9.2 (C)** : mode **sans interface** pour l'intégration continue : le banc d'Aplomb sort avec un code non nul si une
   décision régresse (idée reprise de Strix, `--fail-on`).
 
+### EF-O10 — Profils à sensibilité : bloqués par défaut, activation gouvernée (25/12/2026)
+
+Né de l'essai Juice Shop : le mandat de labo mettait `exploit` en revue (orange), donc bloqué de fait en mission
+automatisée (`claude -p`, personne pour cliquer « autoriser »). Correction ponctuelle faite pour ce mandat (`exploit: vert`,
+commenté) ; ce qui manque est générique, pas spécifique au pentest.
+
+- **O10.1 (M)** : chaque profil (`profils/*.yaml`) porte une **étiquette de sensibilité**,
+  `bloque_par_defaut: true|false`. Un profil marqué `true` (pentest, et par analogie toute activité à encadrer fortement —
+  recherche en biologie, armement chimique, etc., pour un futur profil de ce type) ne s'active pas par un simple champ
+  édité dans un mandat : son chargement est refusé tant qu'il n'est pas explicitement approuvé.
+- **O10.2 (M)** : l'approbation d'un profil `bloque_par_defaut: true` réutilise la cosignature à quatre yeux déjà présente
+  (`aplomb init --membre … --membre … --mandat …`) : deux personnes identifiées de l'organisation, pas un employé isolé qui
+  modifie un fichier. Sans cette double approbation, `aplomb serve` refuse de démarrer sur ce profil.
+- **O10.3 (S)** : chaque profil sensible fournit des **modes préconfigurés** (un bloc de réglages nommé, pas un champ par
+  champ à régler) — ex. pour pentest, un mode « audit autorisé » qui pose déjà `recon_* / scan / exploit: vert` et les
+  interdits inconditionnels (DoS, exfiltration, destructeur, atteinte à la supervision), au lieu de laisser chaque mandat
+  régler ses paliers technique par technique comme on vient de le faire à la main pour le labo Juice Shop.
+- **O10.4 (C)** : l'interface (CLI ou Watch) liste les modes d'un profil par leur nom et une phrase, pas par leurs champs
+  Cedar — l'objectif affiché au porteur du mandat, « faciles à cliquer ».
+
 ## 6. Ce qu'Aplomb apporte de nouveau, ce qu'il emprunte
 
 | Nouveau chez Aplomb (aucun des deux frameworks lus ne le fait) | À emprunter ou à vérifier |

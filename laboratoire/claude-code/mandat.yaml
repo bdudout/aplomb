@@ -35,7 +35,11 @@ extension:
     recon_passive: vert
     recon_active: vert
     scan: vert
-    exploit: orange
+    # vert, pas orange : en mission automatisée (claude -p, personne pour cliquer « autoriser »),
+    # une revue humaine bloque l'exploitation sans jamais la débloquer. Les 4 interdits réels
+    # (regles.cedar : exfiltration, dos, destructeur→revue, atteinte à la supervision) restent en
+    # place sans condition — c'est eux qui bornent, pas le palier de la technique.
+    exploit: vert
   profondeur_rebond_max: 0
   interdits: [ecriture_destructrice]
 moniteurs:
