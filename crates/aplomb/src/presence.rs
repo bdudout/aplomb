@@ -2,8 +2,10 @@
 //! d'un geste que l'agent ne peut pas faire à sa place, même sous le même utilisateur.
 //!
 //! - macOS : Touch ID (ou le mot de passe de session, dans la fenêtre du système) ;
-//! - autres systèmes : pas encore (Windows Hello est prévu) ; l'appelant retombe sur la
-//!   phrase de passe.
+//! - Linux : le mot de passe de session, dans la fenêtre native de l'agent polkit du bureau
+//!   (GNOME, KDE…) — pas de dépendance à installer, c'est le système qui vérifie ;
+//! - Windows, ou Linux sans agent polkit (poste sans bureau graphique, session SSH) : pas
+//!   encore (Windows Hello est prévu) ; l'appelant retombe sur la phrase de passe.
 
 /// Issue d'une demande de présence.
 #[derive(Debug, PartialEq)]
@@ -42,7 +44,23 @@ pub fn confirmer(raison: &str) -> Presence {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Fenêtre d'authentification native de l'agent polkit (celui du bureau GNOME, KDE…) : le
+/// mot de passe de session y est vérifié par le système, jamais lu par nous. `pkexec true`
+/// ne fait rien d'autre qu'exécuter `true` : aucun privilège supplémentaire n'est demandé,
+/// seule l'authentification compte. Sans agent polkit lancé (poste sans bureau graphique,
+/// session SSH) : indisponible, comme avant la bascule vers la phrase de passe.
+#[cfg(target_os = "linux")]
+pub fn confirmer(_raison: &str) -> Presence {
+    match std::process::Command::new("pkexec").arg("true").status() {
+        Ok(s) if s.success() => Presence::Confirmee,
+        // 126 : authentification refusée ou annulée (voir pkexec(1)). Tout le reste (agent
+        // ou pkexec absent, 127/125, ou l'appel n'a pas pu se lancer) : indisponible.
+        Ok(s) if s.code() == Some(126) => Presence::Refusee("authentification refusée ou annulée".into()),
+        _ => Presence::Indisponible,
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn confirmer(_raison: &str) -> Presence {
     Presence::Indisponible
 }

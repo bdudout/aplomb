@@ -30,6 +30,7 @@ mod modules;
 mod hook;
 mod identite;
 mod juge;
+mod lanceur;
 #[allow(unsafe_code)]
 mod deverrouillage;
 mod diffusion;
@@ -339,6 +340,15 @@ enum Commande {
         #[arg(long)]
         cle: Option<PathBuf>,
         /// Adresse de l'API d'administration de l'instance.
+        #[arg(long, default_value = "http://127.0.0.1:7701")]
+        url: String,
+    },
+    /// Installe un raccourci cliquable qui ouvre Aplomb Watch : pour ne jamais passer par un
+    /// terminal. macOS : une application dans ~/Applications ; Linux : une entrée dans le
+    /// menu des applications ; Windows : un raccourci sur le Bureau.
+    Lanceur {
+        #[arg(long)]
+        compte: Option<String>,
         #[arg(long, default_value = "http://127.0.0.1:7701")]
         url: String,
     },
@@ -798,6 +808,7 @@ fn main() -> ExitCode {
             }
         }
         Commande::Watch { compte, cle, url } => admin::ouvrir_navigateur(compte.as_deref(), cle.as_deref(), &url),
+        Commande::Lanceur { compte, url } => lanceur::installer(compte.as_deref(), &url),
     };
     match res {
         Ok(()) => ExitCode::SUCCESS,

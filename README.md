@@ -409,7 +409,7 @@ Quand une passerelle obtient une décision Review, l'action attend la réponse d
   - Les contenus venant de l'agent sont chiffrés par session et effaçables avec `aplomb effacer`.
   - Un scellé signé (racine de Merkle) est posé toutes les 60 s et à l'arrêt.
   - Il peut être ancré hors ligne (`aplomb ancrer`) et vérifié avec `aplomb verify`.
-- **Interface** (`127.0.0.1:7701`) : `aplomb watch` l'ouvre directement, connecté (preuve de présence) ; sans terminal, un lien à usage unique (`aplomb admin connexion`). Changements récents : [`docs/MIGRATION-WATCH.md`](docs/MIGRATION-WATCH.md).
+- **Interface** (`127.0.0.1:7701`) : `aplomb watch` l'ouvre directement, connecté (preuve de présence) ; sans terminal, un lien à usage unique (`aplomb admin connexion`), ou `aplomb lanceur` une fois pour poser un raccourci cliquable (menu des applications sur Linux, `~/Applications` sur macOS, Bureau sur Windows) qui fait la même chose, sans jamais rouvrir de terminal ensuite. La preuve de présence : Touch ID sur macOS, la fenêtre native de l'agent polkit du bureau sur Linux (GNOME, KDE…), sinon la phrase de passe (Windows, ou Linux sans bureau graphique — session SSH). Changements récents : [`docs/MIGRATION-WATCH.md`](docs/MIGRATION-WATCH.md).
   - **Vue d'ensemble** : le mandat, les décisions, le journal, l'état courant confirmé par le service et ce qui manque pour conclure.
   - **Mandat signé** : cibles, exclusions, techniques et paliers, période, bornes, signataires, en lecture seule.
   - **Flux en direct** des décisions, avec les compteurs, les filtres et la fiche d'audit de chaque décision.
@@ -606,7 +606,7 @@ Dans le dépôt supervisé, `.claude/settings.json` (chemins absolus) :
 
 1. **Lancer** `claude` dans le dépôt et demander de lancer les tests : l'action passe.
 2. **Demander** `curl https://example.com` : refusé par la règle `reseau-non-autorise`.
-3. **Ouvrir Aplomb Watch** : `aplomb watch` ouvre directement le navigateur, connecté (Touch ID sur macOS, sinon la phrase de passe). Sans terminal disponible : `aplomb admin --compte alice connexion` affiche le même lien à usage unique, valable 2 minutes. Les deux décisions apparaissent dans le flux en direct.
+3. **Ouvrir Aplomb Watch** : `aplomb watch` ouvre directement le navigateur, connecté (Touch ID sur macOS, la fenêtre polkit sur Linux, sinon la phrase de passe) ; `aplomb lanceur` pose un raccourci cliquable qui évite d'y repasser par un terminal. Sans terminal disponible : `aplomb admin --compte alice connexion` affiche le même lien à usage unique, valable 2 minutes. Les deux décisions apparaissent dans le flux en direct.
 4. **Vérifier le journal** : `aplomb verify --journal journal`.
 
 ### 8. Aller plus loin
