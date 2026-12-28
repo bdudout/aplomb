@@ -225,6 +225,13 @@ struct Revue {
 }
 
 
+/// Fichier du mandat servi et ses signataires : le seul état qui change à une bascule de
+/// mandat sans redémarrage, hors du superviseur lui-même.
+struct MandatMeta {
+    chemin: PathBuf,
+    signataires: Vec<String>,
+}
+
 #[derive(Clone)]
 pub(crate) struct Etat {
     interne: Arc<Mutex<Interne>>,
@@ -247,9 +254,15 @@ pub(crate) struct Etat {
     /// Panneaux déclarés, si panneaux.yaml existe.
     panneaux: Option<Arc<aplomb_core::panneaux::ConfigPanneaux>>,
     /// Fichier du mandat servi, et ceux qui l'ont cosigné (onglet « Points de collecte »).
-    chemin_mandat: Arc<PathBuf>,
-    signataires_mandat: Arc<Vec<String>>,
+    /// Change à la bascule de mandat (`aplomb admin … changer-mandat`), verrou propre : lu
+    /// bien plus souvent qu'écrit, et sans lien avec le verrou d'`Interne`.
+    mandat_meta: Arc<Mutex<MandatMeta>>,
+    /// Fichier de confiance (gouvernance) : relu à chaque bascule de mandat, pour vérifier
+    /// les cosignatures du mandat visé comme au démarrage.
+    confiance: Arc<PathBuf>,
     /// Gouvernance : seuil, quatre yeux ou mode seul, membres (vue et panneau Configuration).
+    /// Ne change pas à la bascule : juge, sonde et seuil de gouvernance restent ceux du
+    /// démarrage (un mandat visé par une bascule doit les partager, sinon elle est refusée).
     gouvernance: Arc<Value>,
     /// Démarrage du service : les compteurs et l'historique de la vue partent de là, et les
     /// signatures du mandat ont été vérifiées à cet instant.
@@ -1113,7 +1126,8 @@ async fn mandat_admin(State(etat): State<Etat>, entetes: HeaderMap) -> Response 
     if compte_web(&mut interne, &entetes).is_none() {
         return non_connecte();
     }
-    Json(crate::watch::mandat_json(&interne.superviseur.mandat, &etat.signataires_mandat, &etat.gouvernance["seuil"], etat.demarrage, maintenant())).into_response()
+    let signataires = etat.mandat_meta.lock().expect("verrou").signataires.clone();
+    Json(crate::watch::mandat_json(&interne.superviseur.mandat, &signataires, &etat.gouvernance["seuil"], etat.demarrage, maintenant())).into_response()
 }
 
 #[derive(Deserialize)]
@@ -1159,7 +1173,7 @@ async fn configuration_admin(State(etat): State<Etat>, entetes: HeaderMap) -> Re
     };
     let g = &*etat.gouvernance;
     let quatre = g["quatre_yeux"] == json!(true);
-    let fichier = etat.chemin_mandat.display().to_string();
+    let fichier = etat.mandat_meta.lock().expect("verrou").chemin.display().to_string();
     let etapes = vec![
         json!({"id": "points-filtres", "niveau": "essentiel", "titre": "Tous les points de collecte filtrés",
             "actif": journalises.is_empty(),
@@ -1237,8 +1251,9 @@ async fn points_admin(State(etat): State<Etat>, entetes: HeaderMap) -> Response 
         })
         .collect();
     let protocole = m.moniteurs.as_ref().and_then(|x| x.protocole.as_ref()).map_or("surveillance".to_string(), |p| format!("{:?}", p.mode).to_lowercase());
+    let meta = etat.mandat_meta.lock().expect("verrou");
     Json(json!({
-        "mandat": {"id": m.id, "version": m.version, "fichier": etat.chemin_mandat.display().to_string(), "signataires": *etat.signataires_mandat},
+        "mandat": {"id": m.id, "version": m.version, "fichier": meta.chemin.display().to_string(), "signataires": meta.signataires},
         "points": points,
         "entree": {"nom": "proxy-llm", "description": "Proxy LLM : chaque échange avec le modèle (entrée)", "protocole": protocole,
                    "dernier": interne.points_vus.get("proxy-llm").and_then(|v| v.dernier)},
@@ -1279,8 +1294,10 @@ async fn brouillon_points(State(etat): State<Etat>, entetes: HeaderMap, Json(d):
         Ok(y) => y,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"erreur": e.to_string()}))).into_response(),
     };
-    let fichier = etat.chemin_mandat.display().to_string();
-    let mut signataires: Vec<String> = etat.signataires_mandat.to_vec();
+    let (fichier, mut signataires) = {
+        let meta = etat.mandat_meta.lock().expect("verrou");
+        (meta.chemin.display().to_string(), meta.signataires.clone())
+    };
     if signataires.is_empty() {
         signataires.push(compte);
     }
@@ -1508,10 +1525,35 @@ struct DemandeGel {
 }
 
 /// Applique l'issue d'une opération autorisée et la journalise avec le ou les comptes.
-fn appliquer(etat: &Etat, interne: &mut Interne, issue: &Issue, compte: &str, session: Option<&str>) -> Value {
+/// Charge et vérifie le mandat visé par une bascule : cosigné par le même fichier de
+/// confiance, même profil et mêmes moniteurs que le mandat actif (juge, sonde et seuil de
+/// gouvernance ne changent qu'au redémarrage). Ne modifie rien ; rejoué une seconde fois à
+/// l'application, après le délai des quatre yeux, au cas où le fichier aurait changé entre
+/// la demande et l'accord.
+fn charger_mandat_bascule(
+    etat: &Etat,
+    chemin: &str,
+    actuel: &aplomb_core::mandat::Mandat,
+) -> Result<(aplomb_core::mandat::MandatCharge, Vec<String>), String> {
+    let confiance = aplomb_core::gouvernance::Confiance::depuis_yaml(
+        &std::fs::read_to_string(&*etat.confiance).map_err(|e| format!("{} : {e}", etat.confiance.display()))?,
+    )?;
+    let (nouveau, signataires) =
+        aplomb_core::mandat::charger_cosigne(std::path::Path::new(chemin), &confiance).map_err(|e| format!("mandat refusé : {e}"))?;
+    aplomb_core::profils::verifier_mandat(&nouveau.mandat).map_err(|e| format!("mandat refusé : {e}"))?;
+    if nouveau.mandat.profil != actuel.profil {
+        return Err(format!("bascule refusée : changerait le profil ({} → {}) — redémarrer aplomb serve", actuel.profil, nouveau.mandat.profil));
+    }
+    if nouveau.mandat.moniteurs != actuel.moniteurs {
+        return Err("bascule refusée : changerait le juge ou la sonde — redémarrer aplomb serve".into());
+    }
+    Ok((nouveau, signataires))
+}
+
+fn appliquer(etat: &Etat, interne: &mut Interne, issue: &Issue, compte: &str, session: Option<&str>) -> Result<Value, String> {
     let t = maintenant();
     let detail = match issue {
-        Issue::Ticket(_) => return json!({"issue": "ticket"}),
+        Issue::Ticket(_) => return Ok(json!({"issue": "ticket"})),
         Issue::Gel => {
             interne.superviseur.geler(session);
             json!({"action": "gel", "session": session, "compte": compte})
@@ -1528,6 +1570,23 @@ fn appliquer(etat: &Etat, interne: &mut Interne, issue: &Issue, compte: &str, se
             interne.activite.reactiver(cible, t);
             json!({"action": "reactivation", "cible": cible, "demandeur": demandeur, "approbateur": approbateur})
         }
+        Issue::ChangementMandatEnAttente => json!({"action": "demande-changement-mandat", "compte": compte}),
+        Issue::ChangementMandat { chemin, demandeur, approbateur } => {
+            let (nouveau, signataires) = charger_mandat_bascule(etat, chemin, &interne.superviseur.mandat.mandat)
+                .map_err(|e| format!("bascule refusée à l'application (le fichier a changé depuis la demande ?) : {e}"))?;
+            let ancien_id = interne.superviseur.mandat.mandat.id.clone();
+            let ancienne_empreinte = interne.superviseur.mandat.empreinte.clone();
+            let nouvel_id = nouveau.mandat.id.clone();
+            let nouvelle_empreinte = nouveau.empreinte.clone();
+            let (gel_global, sessions_gelees) = interne.superviseur.etat_gel();
+            let mut superviseur = aplomb_core::superviseur::Superviseur::nouveau(nouveau).map_err(|e| format!("bascule refusée : {e}"))?;
+            // Un gel en cours n'est jamais levé par une bascule : il se reporte sur le nouveau mandat.
+            superviseur.aligner_gel(gel_global, &sessions_gelees.into_iter().collect());
+            interne.superviseur = superviseur;
+            *etat.mandat_meta.lock().expect("verrou") = MandatMeta { chemin: chemin.into(), signataires };
+            json!({"action": "changement-mandat", "ancien_mandat": ancien_id, "ancienne_empreinte": ancienne_empreinte,
+                "nouveau_mandat": nouvel_id, "nouvelle_empreinte": nouvelle_empreinte, "demandeur": demandeur, "approbateur": approbateur})
+        }
     };
     let _ = interne.journal.ajouter(session.unwrap_or(SESSION_ADMIN), "administration", detail.clone(), t);
     etat.publier(interne, json!({"type": "administration", "horodatage": t, "session": session, "detail": detail}));
@@ -1538,8 +1597,10 @@ fn appliquer(etat: &Etat, interne: &mut Interne, issue: &Issue, compte: &str, se
         Issue::Ticket(_) => "ticket",
         Issue::ReactivationEnAttente => "reactivation-en-attente",
         Issue::Reactivation { .. } => "reactivation",
+        Issue::ChangementMandatEnAttente => "changement-mandat-en-attente",
+        Issue::ChangementMandat { .. } => "changement-mandat",
     };
-    json!({"issue": issue, "detail": detail})
+    Ok(json!({"issue": issue, "detail": detail}))
 }
 
 /// Opération d'administration sous l'état partagé (option) : transaction exclusive entre
@@ -1621,6 +1682,13 @@ fn annonce_partage(etat: &Etat) -> String {
 /// Requête signée par la clé d'un compte (`aplomb admin`).
 async fn requete_signee(State(etat): State<Etat>, Json(r): Json<RequeteSignee>) -> Response {
     let mut interne = etat.interne.lock().expect("verrou");
+    if r.corps.operation == Operation::ChangerMandat {
+        // Vérifié avant même le nonce : un chemin invalide ne consomme pas la requête, qui
+        // peut être rejouée corrigée sans relancer le délai des quatre yeux pour rien.
+        if let Err(e) = charger_mandat_bascule(&etat, r.corps.cible.as_deref().unwrap_or_default(), &interne.superviseur.mandat.mandat) {
+            return (StatusCode::FORBIDDEN, Json(json!({"erreur": e}))).into_response();
+        }
+    }
     let t = maintenant();
     let issue = sous_partage(&etat, &mut interne, Some(&r.corps.nonce), r.corps.session.as_deref(), t, |i| {
         let Interne { autorite, mfa, .. } = i;
@@ -1637,7 +1705,10 @@ async fn requete_signee(State(etat): State<Etat>, Json(r): Json<RequeteSignee>) 
         Ok(Issue::Ticket(ticket)) => Json(json!({"issue": "ticket", "ticket": ticket})).into_response(),
         Ok(issue) => {
             let s = r.corps.session.clone();
-            Json(appliquer(&etat, &mut interne, &issue, &r.corps.compte, s.as_deref())).into_response()
+            match appliquer(&etat, &mut interne, &issue, &r.corps.compte, s.as_deref()) {
+                Ok(v) => Json(v).into_response(),
+                Err(e) => (StatusCode::FORBIDDEN, Json(json!({"erreur": e}))).into_response(),
+            }
         }
         Err(e) => (StatusCode::FORBIDDEN, Json(json!({"erreur": e.to_string()}))).into_response(),
     }
@@ -1654,7 +1725,10 @@ async fn action_web(etat: Etat, entetes: HeaderMap, demande: DemandeGel, operati
     let session = demande.session;
     let t = maintenant();
     match sous_partage(&etat, &mut interne, None, session.as_deref(), t, |i| i.autorite.agir(&compte, operation, session.clone(), t)) {
-        Ok(Ok(issue)) => Json(appliquer(&etat, &mut interne, &issue, &compte, session.as_deref())).into_response(),
+        Ok(Ok(issue)) => match appliquer(&etat, &mut interne, &issue, &compte, session.as_deref()) {
+            Ok(v) => Json(v).into_response(),
+            Err(e) => (StatusCode::FORBIDDEN, Json(json!({"erreur": e}))).into_response(),
+        },
         Ok(Err(e)) => (StatusCode::FORBIDDEN, Json(json!({"erreur": e.to_string()}))).into_response(),
         Err(e) => indisponible(e),
     }
@@ -2034,11 +2108,11 @@ pub fn lancer(opts: Options) -> Result<(), String> {
         sso: config_identite.sso.clone().map(Arc::new),
         canaux: config_canaux.clone().map(Arc::new),
         panneaux: config_panneaux.clone().map(Arc::new),
-        chemin_mandat: Arc::new(opts.mandat.clone()),
+        mandat_meta: Arc::new(Mutex::new(MandatMeta { chemin: opts.mandat.clone(), signataires: signataires_mandat.clone() })),
+        confiance: Arc::new(opts.confiance.clone()),
         gouvernance: Arc::new(json!({"seuil": confiance.seuil(), "quatre_yeux": confiance.quatre_yeux(), "membres": confiance.membres(),
             "fichier": opts.confiance.display().to_string()})),
         demarrage: maintenant(),
-        signataires_mandat: Arc::new(signataires_mandat.clone()),
     };
     for (compte, derniere) in &suspensions {
         etat.journaliser_alerte(json!({"action": "compte-suspendu", "compte": compte, "derniere_activite": derniere, "cause": "inactivité"}));

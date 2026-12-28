@@ -79,6 +79,8 @@ pub enum Operation {
     Degel,
     /// Réactiver un compte suspendu pour inactivité (quatre yeux, EF-N5).
     Reactiver,
+    /// Basculer vers un autre mandat déjà cosigné, sans redémarrer (quatre yeux).
+    ChangerMandat,
 }
 
 /// Corps signé d'une requête d'administration.
@@ -96,7 +98,7 @@ pub struct Corps {
     /// exigée (EF-N4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
-    /// Compte visé (réactivation).
+    /// Compte visé (réactivation), ou chemin du mandat visé (bascule).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cible: Option<String>,
 }
@@ -163,6 +165,13 @@ pub enum Issue {
     ReactivationEnAttente,
     /// Réactivation approuvée par un second compte : à appliquer.
     Reactivation { cible: String, demandeur: String, approbateur: String },
+    /// Bascule de mandat demandée, en attente d'un second compte.
+    ChangementMandatEnAttente,
+    /// Bascule de mandat approuvée par un second compte : à appliquer. Le fichier n'est ni
+    /// lu ni vérifié ici (`Autorite` ne fait pas d'I/O) : à l'appelant de le charger, de le
+    /// vérifier cosigné, et de n'appliquer que s'il partage profil et moniteurs avec le
+    /// mandat actif — avant cette réponse comme après.
+    ChangementMandat { chemin: String, demandeur: String, approbateur: String },
 }
 
 /// Second facteur : vérifie le code d'un compte (rend faux s'il manque ou ne va pas).
@@ -291,7 +300,7 @@ impl Autorite {
 
     /// Opérations qui assouplissent : second facteur exigé quand la MFA est active.
     fn exige_code(&self, operation: Operation) -> bool {
-        self.identite.mfa_exigee() && matches!(operation, Operation::Degel | Operation::Reactiver)
+        self.identite.mfa_exigee() && matches!(operation, Operation::Degel | Operation::Reactiver | Operation::ChangerMandat)
     }
 
     fn exiger(&self, compte: &str, roles: &'static [Role]) -> Result<(), Refus> {
@@ -349,7 +358,37 @@ impl Autorite {
         if r.corps.operation == Operation::Reactiver {
             return self.demander_reactivation(&compte, r.corps.cible.as_deref().unwrap_or_default(), maintenant);
         }
+        if r.corps.operation == Operation::ChangerMandat {
+            return self.demander_changement_mandat(&compte, r.corps.cible.as_deref().unwrap_or_default(), maintenant);
+        }
         self.agir(&compte, r.corps.operation, r.corps.session.clone(), maintenant)
+    }
+
+    /// Bascule vers un autre mandat (déjà cosigné, même profil et moniteurs attendus) : un
+    /// opérateur la demande, un autre compte l'approuve en quatre yeux (mode seul : la
+    /// demande seule suffit, comme pour un dégel).
+    pub fn demander_changement_mandat(&mut self, compte: &str, chemin: &str, maintenant: u64) -> Result<Issue, Refus> {
+        self.purger(maintenant);
+        self.exiger(compte, &[Role::Operateur, Role::Approbateur])?;
+        let cle = Some(format!("mandat:{chemin}"));
+        if !self.quatre_yeux {
+            self.exiger(compte, &[Role::Operateur])?;
+            self.demandes.remove(&cle);
+            return Ok(Issue::ChangementMandat { chemin: chemin.to_string(), demandeur: compte.to_string(), approbateur: compte.to_string() });
+        }
+        match self.demandes.get(&cle) {
+            Some(d) if d.compte == compte => Err(Refus::QuatreYeux),
+            Some(_) => {
+                let d = self.demandes.remove(&cle).expect("présente");
+                Ok(Issue::ChangementMandat { chemin: chemin.to_string(), demandeur: d.compte, approbateur: compte.to_string() })
+            }
+            None => {
+                // Seul un opérateur ouvre une demande ; l'approbateur ne fait qu'approuver.
+                self.exiger(compte, &[Role::Operateur])?;
+                self.demandes.insert(cle, Demande { compte: compte.to_string(), expire: maintenant + DEMANDE_MS });
+                Ok(Issue::ChangementMandatEnAttente)
+            }
+        }
     }
 
     /// Réactivation d'un compte suspendu : un compte la demande, un autre l'approuve ;
@@ -409,6 +448,9 @@ impl Autorite {
             }
             Operation::Reactiver => {
                 Err(Refus::Cible("réactivation : par requête signée (aplomb admin … reactiver --cible <compte>)".into()))
+            }
+            Operation::ChangerMandat => {
+                Err(Refus::Cible("bascule de mandat : par requête signée (aplomb admin … changer-mandat --fichier <chemin>)".into()))
             }
             Operation::Degel => {
                 self.exiger(compte, &[Role::Operateur, Role::Approbateur])?;
@@ -605,6 +647,31 @@ mod tests {
         // L'approbateur ne fait toujours qu'approuver : il ne dégèle pas seul.
         assert!(matches!(a.traiter(&req("bob", 2, Operation::Degel), T), Err(Refus::Role(_))));
         assert!(autorite().quatre_yeux());
+    }
+
+    #[test]
+    fn bascule_de_mandat_a_quatre_yeux() {
+        let mut a = autorite();
+        let demande = |qui: &str, n: u8| requete_complete(qui, &cle(n), Operation::ChangerMandat, None, None, Some("autre.yaml".into()), T);
+        assert_eq!(a.traiter(&demande("alice", 1), T), Ok(Issue::ChangementMandatEnAttente));
+        // Même compte : ne s'approuve pas lui-même.
+        assert_eq!(a.traiter(&demande("alice", 1), T), Err(Refus::QuatreYeux));
+        assert_eq!(
+            a.traiter(&demande("bob", 2), T),
+            Ok(Issue::ChangementMandat { chemin: "autre.yaml".into(), demandeur: "alice".into(), approbateur: "bob".into() })
+        );
+    }
+
+    #[test]
+    fn bascule_de_mandat_mode_seul() {
+        let mut a = autorite().avec_quatre_yeux(false);
+        let demande = |qui: &str, n: u8| requete_complete(qui, &cle(n), Operation::ChangerMandat, None, None, Some("autre.yaml".into()), T);
+        assert_eq!(
+            a.traiter(&demande("alice", 1), T),
+            Ok(Issue::ChangementMandat { chemin: "autre.yaml".into(), demandeur: "alice".into(), approbateur: "alice".into() })
+        );
+        // Un lecteur ne peut pas basculer de mandat.
+        assert!(matches!(a.traiter(&demande("carla", 3), T), Err(Refus::Role(_))));
     }
 
     #[test]

@@ -89,6 +89,17 @@ pub fn envoyer(
         Some("degel") => println!("dégel appliqué"),
         Some("reactivation-en-attente") => println!("réactivation demandée par {compte} : un autre compte doit l'approuver dans les 10 minutes avec la même commande"),
         Some("reactivation") => println!("compte réactivé"),
+        Some("changement-mandat-en-attente") => println!(
+            "bascule demandée par {compte} : un second compte doit l'approuver dans les 10 minutes avec la même commande (aplomb admin --compte <autre id> changer-mandat --fichier <même chemin>)"
+        ),
+        Some("changement-mandat") => {
+            let d = reponse.get("detail").cloned().unwrap_or_default();
+            println!(
+                "mandat changé : {} → {}",
+                d.get("ancien_mandat").and_then(Value::as_str).unwrap_or("?"),
+                d.get("nouveau_mandat").and_then(Value::as_str).unwrap_or("?")
+            );
+        }
         _ => println!("{reponse}"),
     }
     Ok(())

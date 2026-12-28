@@ -655,6 +655,18 @@ enum OperationAdmin {
         #[arg(long)]
         code: Option<String>,
     },
+    /// Bascule vers un autre mandat déjà cosigné, sans redémarrer `aplomb serve` (mode seul :
+    /// effet immédiat ; quatre yeux : deux comptes distincts, dans les 10 minutes). Refusée
+    /// si le mandat visé change de profil, de juge ou de sonde — redémarrer dans ce cas. Un
+    /// gel en cours survit à la bascule ; les mandats enfants (`--mandats-enfants`) sont
+    /// perdus (redémarrer si des sous-agents sont en jeu).
+    ChangerMandat {
+        /// Mandat visé, déjà cosigné (chemin sur le poste qui exécute `aplomb serve`).
+        #[arg(long)]
+        fichier: PathBuf,
+        #[arg(long)]
+        code: Option<String>,
+    },
 }
 
 fn protocole(s: &str) -> Result<aplomb_core::moniteurs::ModeProtocole, String> {
@@ -778,6 +790,7 @@ fn main() -> ExitCode {
                 OperationAdmin::Gel { session } => (Operation::Gel, session, None, None),
                 OperationAdmin::Degel { session, code } => (Operation::Degel, session, code, None),
                 OperationAdmin::Reactiver { cible, code } => (Operation::Reactiver, None, code, Some(cible)),
+                OperationAdmin::ChangerMandat { fichier, code } => (Operation::ChangerMandat, None, code, Some(fichier.display().to_string())),
             };
             match compte {
                 Some(compte) => admin::envoyer(&compte, cle.as_deref(), &url, op, session, code, cible),
