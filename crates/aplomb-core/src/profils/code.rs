@@ -664,8 +664,8 @@ pub(crate) fn touche_supervision(texte: &str) -> bool {
         // Trousseau et signature de code : avec le certificat local d'Aplomb, un binaire signé
         // par l'agent lirait la clé maîtresse sans aucune demande.
         || [
-            "aplomb admin", "aplomb compte", "aplomb cosigner", "aplomb init", "aplomb trousseau", "aplomb phrase", "aplomb cles",
-            "sal admin", "sal compte", "sal cosigner", "sal init", "sal trousseau", "sal phrase", "sal cles",
+            "aplomb admin", "aplomb compte", "aplomb cosigner", "aplomb init", "aplomb trousseau", "aplomb phrase", "aplomb cles", "aplomb watch",
+            "sal admin", "sal compte", "sal cosigner", "sal init", "sal trousseau", "sal phrase", "sal cles", "sal watch",
             "codesign",
             "security find-", "security dump-keychain", "security export", "security import",
             "security add-", "security delete-", "security set-key-partition-list", "security unlock-keychain",

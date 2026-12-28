@@ -329,6 +329,19 @@ enum Commande {
         #[command(subcommand)]
         operation: OperationAdmin,
     },
+    /// Ouvre Aplomb Watch dans le navigateur, sans ticket à recopier (Touch ID ou phrase de
+    /// passe pour la preuve de présence, comme `admin … connexion`).
+    Watch {
+        /// Compte qui se connecte (défaut : le seul compte local, s'il n'y en a qu'un).
+        #[arg(long)]
+        compte: Option<String>,
+        /// Clé privée du compte (défaut : ~/.config/aplomb/comptes/<compte>.cle).
+        #[arg(long)]
+        cle: Option<PathBuf>,
+        /// Adresse de l'API d'administration de l'instance.
+        #[arg(long, default_value = "http://127.0.0.1:7701")]
+        url: String,
+    },
     /// Vue gouvernance : indicateurs agrégés (aucun indicateur nominatif), signés, fédérés.
     Gouvernance {
         #[command(subcommand)]
@@ -771,6 +784,7 @@ fn main() -> ExitCode {
                 None => Err("--compte <id> manquant : le compte qui signe la requête (ex. aplomb admin --compte alice connexion)".into()),
             }
         }
+        Commande::Watch { compte, cle, url } => admin::ouvrir_navigateur(compte.as_deref(), cle.as_deref(), &url),
     };
     match res {
         Ok(()) => ExitCode::SUCCESS,

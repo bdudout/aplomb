@@ -367,6 +367,7 @@ mod tests {
         assert!(!exige_presence(&a("admin --compte alice --url http://x gel")));
         assert!(exige_presence(&a("admin --compte alice degel")));
         assert!(exige_presence(&a("admin --compte alice connexion")));
+        assert!(exige_presence(&a("watch")), "aplomb watch : même preuve de présence que admin … connexion");
         assert!(exige_presence(&a("admin --compte gel degel")), "la valeur d'une option n'est pas l'opération");
         assert!(exige_presence(&a("cosigner m.yaml --compte alice")));
         assert!(exige_presence(&a("mermaid --dechiffrer")));

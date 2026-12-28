@@ -359,12 +359,25 @@ const SESSION_REPORTING: &str = "_reporting";
 
 /// Session globale du journal pour les actions d'administration sans session visée.
 const SESSION_ADMIN: &str = "_administration";
-const COOKIE: &str = "aplomb_session";
+/// Nom du cookie de session, propre à l'instance (dérivé de l'identifiant du mandat) :
+/// deux instances locales (deux `aplomb serve` sur `127.0.0.1`, ports différents) ne
+/// s'écrasent plus la session l'une de l'autre, le cookie n'étant pas scopé au port.
+static NOM_COOKIE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn definir_nom_cookie(id_mandat: &str) {
+    let suffixe: String = id_mandat.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    let suffixe = if suffixe.is_empty() { "defaut".to_string() } else { suffixe };
+    let _ = NOM_COOKIE.set(format!("aplomb_session_{suffixe}"));
+}
+
+fn nom_cookie() -> &'static str {
+    NOM_COOKIE.get().map(String::as_str).unwrap_or("aplomb_session")
+}
 
 /// Compte de la session de navigateur, depuis le cookie.
 fn compte_web(interne: &mut Interne, entetes: &HeaderMap) -> Option<String> {
     let cookies = entetes.get("cookie")?.to_str().ok()?;
-    let jeton = cookies.split(';').find_map(|c| c.trim().strip_prefix(&format!("{COOKIE}=")))?;
+    let jeton = cookies.split(';').find_map(|c| c.trim().strip_prefix(&format!("{}=", nom_cookie())))?;
     interne.autorite.session_web(jeton, maintenant()).ok()
 }
 
@@ -1717,7 +1730,11 @@ async fn connexion(State(etat): State<Etat>, Query(q): Query<Ticket>) -> Respons
     }
     match interne.autorite.ouvrir_session_web(&q.ticket, maintenant()) {
         Ok((jeton, compte)) => {
-            interne.activite.noter(&compte, maintenant());
+            let t = maintenant();
+            interne.activite.noter(&compte, t);
+            let detail = json!({"action": "connexion", "compte": compte});
+            let _ = interne.journal.ajouter(SESSION_ADMIN, "administration", detail.clone(), t);
+            etat.publier(&mut interne, json!({"type": "administration", "horodatage": t, "session": SESSION_ADMIN, "detail": detail}));
             avec_cookie(&jeton)
         }
         Err(e) => (StatusCode::FORBIDDEN, e.to_string()).into_response(),
@@ -1725,7 +1742,7 @@ async fn connexion(State(etat): State<Etat>, Query(q): Query<Ticket>) -> Respons
 }
 
 fn avec_cookie(jeton: &str) -> Response {
-    let cookie = format!("{COOKIE}={jeton}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}", aplomb_core::autorite::SESSION_WEB_MS / 1000);
+    let cookie = format!("{}={jeton}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}", nom_cookie(), aplomb_core::autorite::SESSION_WEB_MS / 1000);
     ([("set-cookie", cookie)], Redirect::to("/")).into_response()
 }
 
@@ -1746,6 +1763,9 @@ async fn connexion_code(State(etat): State<Etat>, axum::Form(f): axum::Form<Tick
     match r {
         Ok((jeton, compte)) => {
             interne.activite.noter(&compte, t);
+            let detail = json!({"action": "connexion", "compte": compte, "mfa": true});
+            let _ = interne.journal.ajouter(SESSION_ADMIN, "administration", detail.clone(), t);
+            etat.publier(&mut interne, json!({"type": "administration", "horodatage": t, "session": SESSION_ADMIN, "detail": detail}));
             avec_cookie(&jeton)
         }
         Err(e) => {
@@ -1802,7 +1822,7 @@ async fn sso_retour(State(etat): State<Etat>, Query(q): Query<RetourSso>) -> Res
     let _ = interne.journal.ajouter(SESSION_ADMIN, "administration", detail.clone(), t);
     etat.publier(&mut interne, json!({"type": "administration", "horodatage": t, "session": SESSION_ADMIN, "detail": detail}));
     // Retour d'un autre site : cookie Lax, sinon le navigateur ne l'enverrait pas.
-    let cookie = format!("{COOKIE}={jeton}; HttpOnly; SameSite=Lax; Path=/; Max-Age={}", aplomb_core::autorite::SESSION_WEB_MS / 1000);
+    let cookie = format!("{}={jeton}; HttpOnly; SameSite=Lax; Path=/; Max-Age={}", nom_cookie(), aplomb_core::autorite::SESSION_WEB_MS / 1000);
     ([("set-cookie", cookie)], Redirect::to("/")).into_response()
 }
 
@@ -1827,10 +1847,10 @@ fn annonce_identite(c: &aplomb_core::identite::ConfigIdentite, etat: &Etat) -> S
 
 async fn deconnexion(State(etat): State<Etat>, entetes: HeaderMap) -> Response {
     let cookies = entetes.get("cookie").and_then(|v| v.to_str().ok()).unwrap_or("");
-    if let Some(j) = cookies.split(';').find_map(|c| c.trim().strip_prefix(&format!("{COOKIE}="))) {
+    if let Some(j) = cookies.split(';').find_map(|c| c.trim().strip_prefix(&format!("{}=", nom_cookie()))) {
         etat.interne.lock().expect("verrou").autorite.fermer_session_web(j);
     }
-    ([("set-cookie", format!("{COOKIE}=; Path=/; Max-Age=0"))], StatusCode::NO_CONTENT).into_response()
+    ([("set-cookie", format!("{}=; Path=/; Max-Age=0", nom_cookie()))], StatusCode::NO_CONTENT).into_response()
 }
 
 /// Clé de signature des réponses : lue, ou créée (enveloppée) avec sa clé publique.
@@ -1914,6 +1934,7 @@ pub fn lancer(opts: Options) -> Result<(), String> {
     let profil = aplomb_core::profils::verifier_mandat(&mandat.mandat).map_err(|e| format!("mandat refusé : {e}"))?;
     let resume_profil: Vec<String> = std::iter::once(profil.description().to_string()).chain(profil.resume(&mandat.mandat)).collect();
     let id = format!("{} v{}", mandat.mandat.id, mandat.mandat.version);
+    definir_nom_cookie(&mandat.mandat.id);
     let mut superviseur = Superviseur::nouveau(mandat).map_err(|e| e.to_string())?;
     let mut enfants = Vec::new();
     for chemin in &opts.mandats_enfants {

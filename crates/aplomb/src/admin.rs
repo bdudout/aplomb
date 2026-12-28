@@ -93,3 +93,109 @@ pub fn envoyer(
     }
     Ok(())
 }
+
+/// Compte par défaut d'`aplomb watch` : le seul compte dont la clé privée vit sur ce poste.
+fn compte_par_defaut(dossier: &Path) -> Result<String, String> {
+    let mut trouves: Vec<String> = std::fs::read_dir(dossier)
+        .map_err(|_| "--compte <id> manquant : aucun compte local trouvé".to_string())?
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "cle"))
+        .filter_map(|e| e.path().file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .collect();
+    trouves.sort();
+    match trouves.len() {
+        0 => Err("--compte <id> manquant : aucun compte local dans ~/.config/aplomb/comptes/".into()),
+        1 => Ok(trouves.remove(0)),
+        _ => Err(format!("--compte <id> manquant : plusieurs comptes locaux ({})", trouves.join(", "))),
+    }
+}
+
+/// Ouvre Aplomb Watch déjà connecté : demande un ticket (même preuve de présence
+/// qu'`admin … connexion`, via la clé maîtresse) et l'échange dans le navigateur sans jamais
+/// le passer en argument d'un processus — visible, sinon, de tout `ps` sur la machine,
+/// l'agent supervisé compris, tant qu'il tourne sous le même utilisateur (niveau 1).
+pub fn ouvrir_navigateur(compte: Option<&str>, cle: Option<&Path>, url: &str) -> Result<(), String> {
+    let dossier = dossier_cles();
+    let compte = match compte {
+        Some(c) => c.to_string(),
+        None => compte_par_defaut(&dossier)?,
+    };
+    let chemin = cle.map(Path::to_path_buf).unwrap_or_else(|| dossier.join(format!("{compte}.cle")));
+    let privee = crate::cle_maitresse::lire_cle_privee(&chemin, &format!("compte:{compte}"))?;
+    let t = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let r = requete_complete(&compte, &privee, Operation::Connexion, None, None, None, t);
+    let reponse: Value = match ureq::post(&format!("{url}/admin/requete")).send_json(&r) {
+        Ok(rep) => rep.into_json().map_err(|e| e.to_string())?,
+        Err(ureq::Error::Status(_, rep)) => {
+            let v: Value = rep.into_json().unwrap_or_default();
+            return Err(format!("refusé : {}", v.get("erreur").and_then(Value::as_str).unwrap_or("?")));
+        }
+        Err(e) => return Err(format!("superviseur injoignable sur {url} : {e} — aplomb serve est-il lancé ? (--url pour une autre adresse)")),
+    };
+    let ticket = reponse.get("ticket").and_then(Value::as_str).ok_or_else(|| format!("réponse inattendue : {reponse}"))?;
+    ouvrir_lien(&format!("{url}/connexion?ticket={ticket}"))
+}
+
+/// Ouvre un lien dans le navigateur par défaut sans jamais le donner en argument de
+/// processus : il est écrit dans une page de redirection locale (dossier 0700, fichier 0600,
+/// nom imprévisible), que `open`/`xdg-open` ouvre par son chemin, sans secret dans `ps`. La
+/// page est effacée juste après — le temps qu'il faut au navigateur pour la lire.
+fn ouvrir_lien(lien: &str) -> Result<(), String> {
+    let dossier = crate::cle_maitresse::dossier_config().join("tmp");
+    std::fs::create_dir_all(&dossier).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dossier, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    }
+    nettoyer_redirections(&dossier);
+    let mut graine = [0u8; 8];
+    getrandom::getrandom(&mut graine).map_err(|e| e.to_string())?;
+    let chemin = dossier.join(format!("ouvrir-{}.html", hex::encode(graine)));
+    let page = format!("<!doctype html><meta http-equiv=\"refresh\" content=\"0; url='{lien}'\">");
+    {
+        use std::io::Write;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut f = options.open(&chemin).map_err(|e| e.to_string())?;
+        f.write_all(page.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    let resultat = ouvrir_fichier(&chemin);
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let _ = std::fs::remove_file(&chemin);
+    resultat.map_err(|e| format!("impossible d'ouvrir le navigateur : {e} — lien à usage unique, déjà effacé : relancer `aplomb watch`"))
+}
+
+#[cfg(target_os = "macos")]
+fn ouvrir_fichier(chemin: &Path) -> std::io::Result<()> {
+    std::process::Command::new("open").arg(chemin).status().map(|_| ())
+}
+
+#[cfg(target_os = "windows")]
+fn ouvrir_fichier(chemin: &Path) -> std::io::Result<()> {
+    std::process::Command::new("cmd").args(["/C", "start", "", &chemin.display().to_string()]).status().map(|_| ())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn ouvrir_fichier(chemin: &Path) -> std::io::Result<()> {
+    std::process::Command::new("xdg-open").arg(chemin).status().map(|_| ())
+}
+
+/// Les redirections oubliées (navigateur jamais ouvert, process interrompu) : effacées au
+/// bout de 5 minutes, à la prochaine connexion.
+fn nettoyer_redirections(dossier: &Path) {
+    let Ok(lecture) = std::fs::read_dir(dossier) else { return };
+    let seuil = SystemTime::now() - std::time::Duration::from_secs(300);
+    for e in lecture.flatten() {
+        let trop_vieux = e.metadata().and_then(|m| m.modified()).is_ok_and(|m| m < seuil);
+        let notre_fichier = e.path().file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("ouvrir-"));
+        if trop_vieux && notre_fichier {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
