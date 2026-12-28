@@ -21,7 +21,6 @@
     <span id="liaison" class="etiquette neutre" role="status"></span>
   </div>
   <div class="actions-entete">
-    <button id="theme" type="button"></button>
     <button id="geler" type="button" class="danger" disabled>Geler tout</button>
   </div>
 </header>
@@ -148,6 +147,13 @@
 
     <section id="v-config" hidden>
       <div class="titre"><div><h1>Configuration</h1><p class="doux">Qui peut geler, et qui peut lever un gel ?</p></div><button type="button" id="recharger-config">Actualiser</button></div>
+      <h2>Apparence</h2>
+      <p class="doux">Par défaut, le thème suit les réglages du système.</p>
+      <div class="actions-entete" role="radiogroup" aria-label="Thème">
+        <button type="button" id="theme-auto" aria-pressed="false">Automatique</button>
+        <button type="button" id="theme-clair" aria-pressed="false">Clair</button>
+        <button type="button" id="theme-sombre" aria-pressed="false">Sombre</button>
+      </div>
       <div id="reprise"></div>
       <h2>Durcissement</h2>
       <p class="doux">Aplomb démarre simple : une personne, tout filtré. Durcissez à votre rythme, étape par étape.</p>

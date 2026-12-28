@@ -829,13 +829,11 @@ const systemeSombre = matchMedia("(prefers-color-scheme: dark)");
 function lireTheme() { try { return localStorage.getItem("aplomb-theme"); } catch { return null; } }
 function appliquerTheme(t) {
   if (t === "clair" || t === "sombre") document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
-  const sombre = t ? t === "sombre" : systemeSombre.matches;
-  $("theme").textContent = sombre ? "Thème clair" : "Thème sombre";
+  for (const v of ["auto", "clair", "sombre"]) $("theme-" + v).setAttribute("aria-pressed", String((t || "auto") === v));
 }
-$("theme").onclick = () => {
-  const t = (lireTheme() || document.documentElement.dataset.theme || (systemeSombre.matches ? "sombre" : "clair")) === "sombre" ? "clair" : "sombre";
-  try { localStorage.setItem("aplomb-theme", t); } catch { /* stockage refusé : le choix vaut pour cette page */ }
-  appliquerTheme(t);
+for (const v of ["auto", "clair", "sombre"]) $("theme-" + v).onclick = () => {
+  try { v === "auto" ? localStorage.removeItem("aplomb-theme") : localStorage.setItem("aplomb-theme", v); } catch { /* stockage refusé : le choix vaut pour cette page */ }
+  appliquerTheme(v === "auto" ? null : v);
 };
 systemeSombre.addEventListener("change", () => appliquerTheme(lireTheme()));
 appliquerTheme(lireTheme());
